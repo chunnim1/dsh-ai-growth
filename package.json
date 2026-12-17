@@ -1,7 +1,7 @@
 {
   "name": "dsh-ai-growth",
-  "version": "0.5.1",
-  "description": "会成长的 AI：本地第二大脑；可勾选的人机分区待办清单、输入条绿色方形勾选开关（懂你/精炼）、逐轮 AI 精炼、定期阶段整合、同模型质量抽检、可纠正记忆、隐私预检与本地混合检索。",
+  "version": "0.6.1",
+  "description": "会成长的 AI：本地第二大脑；仅认本人原话的待办「检测」与可勾选的人机分区清单、输入条绿色方形勾选开关（懂你/精炼）、逐轮 AI 精炼、定期阶段整合、同模型质量抽检、可纠正记忆、隐私预检与本地混合检索。",
   "license": "MIT",
   "author": "chunnim1",
   "repository": {
@@ -22,7 +22,7 @@
     "todo",
     "checklist"
   ],
-  "main": "./index.v7.mjs",
+  "main": "./index.v10.mjs",
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs"
@@ -31,13 +31,13 @@
     "node": ">=22"
   },
   "exports": {
-    ".": "./index.v7.mjs",
+    ".": "./index.v10.mjs",
     "./client": "./client.v5.js",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
-    "index.v7.mjs",
+    "index.v10.mjs",
     "client.v5.js",
     "icon.svg",
     "host",

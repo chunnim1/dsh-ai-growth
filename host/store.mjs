@@ -46,7 +46,10 @@ export const emptyState = () => ({
   auditAttemptedRefinedCount: 0,
   // The provider's totalTokens can include cache-hit input on top of inputTokens
   // and outputTokens. Keep the cache bucket separate so every displayed sum adds up.
-  usage: { refineCalls: 0, refineTokens: 0, refineInputTokens: 0, refineCacheReadTokens: 0, refineOutputTokens: 0, refineFailed: 0, synthesisCalls: 0, synthesisTokens: 0, synthesisInputTokens: 0, synthesisCacheReadTokens: 0, synthesisOutputTokens: 0, synthesisFailed: 0, auditCalls: 0, auditTokens: 0, auditInputTokens: 0, auditCacheReadTokens: 0, auditOutputTokens: 0, auditFailed: 0, refinePrivacyPaused: 0, synthesisPrivacyPaused: 0, auditPrivacyPaused: 0 },
+  usage: { refineCalls: 0, refineTokens: 0, refineInputTokens: 0, refineCacheReadTokens: 0, refineOutputTokens: 0, refineFailed: 0, synthesisCalls: 0, synthesisTokens: 0, synthesisInputTokens: 0, synthesisCacheReadTokens: 0, synthesisOutputTokens: 0, synthesisFailed: 0, auditCalls: 0, auditTokens: 0, auditInputTokens: 0, auditCacheReadTokens: 0, auditOutputTokens: 0, auditFailed: 0, checkCalls: 0, checkTokens: 0, checkInputTokens: 0, checkCacheReadTokens: 0, checkOutputTokens: 0, checkFailed: 0, refinePrivacyPaused: 0, synthesisPrivacyPaused: 0, auditPrivacyPaused: 0, checkPrivacyPaused: 0 },
+  // v0.6: last manual "检测待办" report. It records which tasks were ticked,
+  // the exact supporting quotation, and what remained open/uncertain/paused.
+  todoCheck: null,
   lastEventAt: 0,
   lastProcessedAt: 0,
   runtime: { startedAt: 0, listenerHits: 0, sessionEvents: 0 },

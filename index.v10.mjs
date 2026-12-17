@@ -1,9 +1,9 @@
 import os from 'node:os';
 import path from 'node:path';
 // A new versioned entry is intentional: DSH keeps ESM modules cached across
-// in-process host reloads. v0.5 adds evidence audit, privacy pre-check,
-// native checklist mutations and the composer quick controls.
-import { GrowthService } from './host/service.mjs?v=20261218v5a';
+// in-process host reloads. v0.6.1 audit round changes the host service (assistant-only
+// evidence, rev/pending guards, safe concurrency); use a fresh module URL.
+import { GrowthService } from './host/service.mjs?v=20261218v62';
 
 export const name = 'dsh-ai-growth';
 export const ROUTE = '/api/dsh-ai-growth';

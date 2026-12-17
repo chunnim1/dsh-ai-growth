@@ -154,7 +154,73 @@ window.__ModuleLoader__.load({
       })
       return { pending, completed }
     }
-    function TodoChecklist({ meta, content, onResult, onToast }) {
+    // Reconcile the saved check report with the checklist the owner sees NOW.
+    // A manual undo/delete after detection must never keep showing as "auto done".
+    function reconcileTodoReport(report, items) {
+      const list = report && Array.isArray(report.items) ? report.items : []
+      const current = Array.isArray(items) ? items : []
+      const pendingTexts = new Set(current.filter(x => !x.checked).map(x => x.text))
+      const completedTexts = new Set(current.filter(x => x.checked).map(x => x.text))
+      const doneNow = list.filter(x => x.status === 'done' && completedTexts.has(x.text))
+      const reverted = list.filter(x => x.status === 'done' && !completedTexts.has(x.text))
+      const rest = list.filter(x => x.status !== 'done' && pendingTexts.has(x.text))
+      const handledLater = list.filter(x => x.status !== 'done' && completedTexts.has(x.text))
+      const removed = list.filter(x => x.status !== 'done' && !pendingTexts.has(x.text) && !completedTexts.has(x.text))
+      return { doneNow, reverted, rest, handledLater, removed }
+    }
+    function TodoCheckReport({ report, items }) {
+      if (!report) return null
+      const reported = Array.isArray(report.items) ? report.items : []
+      const counts = report.counts || {}
+      const state = reconcileTodoReport(report, items)
+      const closed = state.doneNow
+      const rest = state.rest
+      const initialDone = Number(counts.done ?? report.applied ?? reported.filter(x => x.status === 'done').length)
+      const done = closed.length
+      const reverted = state.reverted.length
+      const open = rest.filter(x => x.status === 'open').length
+      const uncertain = rest.filter(x => x.status === 'uncertain').length
+      const paused = rest.filter(x => x.status === 'paused').length
+      const handled = state.handledLater.length + state.removed.length
+      const chips = []
+      if (done > 0) chips.push(h('span', { key: 'done', className: 'ag-detect-chip is-done' }, '仍为已完成 ' + done))
+      if (reverted > 0) chips.push(h('span', { key: 'reverted', className: 'ag-detect-chip is-uncertain' }, '检测后已恢复或移出 ' + reverted))
+      if (open > 0) chips.push(h('span', { key: 'open', className: 'ag-detect-chip' }, '未完成 ' + open))
+      if (uncertain > 0) chips.push(h('span', { key: 'uncertain', className: 'ag-detect-chip is-uncertain' }, '需你判断 ' + uncertain))
+      if (paused > 0) chips.push(h('span', { key: 'paused', className: 'ag-detect-chip is-paused' }, '隐私暂缓 ' + paused))
+      const modelWho = report.model ? '你已在 DSH 中配置的模型（' + (report.provider ? report.provider + ' · ' : '') + report.model + '）' : '你已配置的模型'
+      const modelLine = report.calls > 0
+        ? '本次用' + modelWho + '请求了 ' + fmtCount(report.calls) + ' 次，报告用量 ' + fmtCount(report.tokens || 0) + ' token。'
+        : '本次没有调用模型' + (report.note ? '' : '。')
+      const summary = !report.error && !report.note
+        ? h('p', { className: 'ag-detect-summary' }, '核对了 ' + fmtCount(report.checked || 0) + ' 项未完成待办，参考了 ' + fmtCount(report.evidenceCount || 0) + ' 条本地脱敏对话证据' + (report.evidenceSkippedSensitive ? '（另有 ' + fmtCount(report.evidenceSkippedSensitive) + ' 条敏感证据未读取）' : '') + '。'
+          + (initialDone > 0
+            ? (reverted > 0
+              ? (done > 0 ? '本次曾自动勾选 ' + initialDone + ' 项；目前仍为已完成 ' + done + ' 项，另有 ' + reverted + ' 项在检测后被恢复为待办、改写或移出清单。' : '本次曾自动勾选 ' + initialDone + ' 项；目前它们都已被你在检测后恢复为待办、改写或移出清单，不再算已完成。')
+              : '仅把能在你本人原话中逐字找到完成依据的事项自动勾选，共 ' + done + ' 项；其余仍保持未完成。')
+            : '没有找到足够确切的完成依据，这次没有勾选任何待办。'))
+        : null
+      return h('section', { className: 'ag-detect-report ' + (done > 0 ? 'has-done ' : '') + (report.error ? 'has-error' : ''), role: 'region', 'aria-label': '上次待办检测结果', 'aria-live': 'polite' },
+        h('div', { className: 'ag-detect-head' },
+          h('div', { className: 'ag-detect-title' }, h(Icon.spark, 15), h('strong', null, '上次检测'), h('span', { className: 'ag-detect-when' }, fmtTime(report.finishedAt || report.createdAt))),
+          chips.length ? h('div', { className: 'ag-detect-chips' }, chips) : null),
+        report.error ? h('div', { className: 'ag-detect-error', role: 'alert' }, h(Icon.info, 14), h('span', null, report.error)) : null,
+        report.note ? h('p', { className: 'ag-detect-note' }, report.note) : null,
+        summary,
+        closed.length ? h('ul', { className: 'ag-detect-closed', 'aria-label': '已自动办结的事项及原文依据' }, closed.map((x, i) => h('li', { key: x.line || i },
+          h('div', { className: 'ag-detect-task' }, h(Icon.check, 15), h('span', null, x.text)),
+          x.quote ? h('blockquote', { className: 'ag-detect-quote' }, '“' + x.quote + '”') : null,
+          h('div', { className: 'ag-detect-source' }, '依据：' + (x.evidenceWhen || '已保存的对话') + (x.evidenceTitle ? ' · ' + x.evidenceTitle : '') + ' · 你本人的原话；自动勾选只代表当时对话里有这句确认，不等于现实验收，重要事项仍请你核实。')))) : null,
+        reverted.length ? h('details', { className: 'ag-detect-details' },
+          h('summary', null, '查看检测后已恢复或移出的 ' + reverted.length + ' 项'),
+          h('ul', null, reverted.map((x, i) => h('li', { key: 'reverted-' + (x.line || i) }, h('strong', null, x.text), h('span', null, '上次检测曾依据你的原话自动勾选；之后你把它恢复为待办、改写或移出了清单，所以现在不再算已完成。'))))) : null,
+        rest.length ? h('details', { className: 'ag-detect-details' },
+          h('summary', null, '查看当前仍未自动勾选的 ' + rest.length + ' 项原因'),
+          h('ul', null, rest.map((x, i) => h('li', { key: x.line || i }, h('strong', null, x.text), h('span', null, x.reason || (x.status === 'open' ? '证据显示还没完成。' : '证据不足，暂不勾选。')))))) : null,
+        handled > 0 ? h('p', { className: 'ag-detect-note' }, '检测后你又手动完成或移出了 ' + handled + ' 项当时未自动勾选的事项；这份报告只解释检测当时的状态。') : null,
+        h('div', { className: 'ag-detect-foot' }, h(Icon.info, 13), h('span', null, modelLine + '自动勾选只认你本人原话中的完成确认；AI 当时的“已完成”只是线索，不会自动勾选。之后新增、恢复或改写的事项，以清单当前状态为准。')))
+    }
+    function TodoChecklist({ meta, content, onResult, onToast, locked, checkReport }) {
       const [busy, setBusy] = useState('')
       const [draft, setDraft] = useState('')
       const [error, setError] = useState('')
@@ -162,7 +228,7 @@ window.__ModuleLoader__.load({
       const items = useMemo(() => parseTodoMarkdown(content), [content])
       const total = items.pending.length + items.completed.length
       const run = async (key, action, payload, message) => {
-        if (busy || !meta) return
+        if (busy || locked || !meta) return
         setBusy(key); setError('')
         try {
           const v = await api(action, Object.assign({ expectedRev: meta.rev }, payload))
@@ -188,24 +254,25 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ag-todo-heading' }, items.pending.length ? '现在要做的' : total ? '待办全部完成' : '还没有待办', h('span', { className: 'ag-todo-count' }, items.pending.length + ' 项待办 · ' + items.completed.length + ' 项已完成')),
             h('div', { className: 'ag-todo-progress', role: 'progressbar', 'aria-label': '待办完成进度', 'aria-valuemin': 0, 'aria-valuemax': total, 'aria-valuenow': items.completed.length }, h('span', { style: { width: total ? Math.round(items.completed.length / total * 100) + '%' : '0%' } })))),
         error ? h('div', { className: 'ag-alert ag-todo-error', role: 'alert' }, h(Icon.info, 16), h('span', null, error), h('button', { type: 'button', className: 'ag-linkbtn', onClick: () => { setError(''); onToast('点右上角「重新载入」获取最新版本后可以继续勾选') } }, '知道了')) : null,
+        h(TodoCheckReport, { report: checkReport, items: items.pending.concat(items.completed) }),
         h('form', { className: 'ag-todo-add', onSubmit: add },
-          h('input', { className: 'ag-todo-input', value: draft, onChange: e => setDraft(e.target.value), maxLength: 400, placeholder: '添加一件事，按回车保存…', 'aria-label': '添加新的待办事项', disabled: Boolean(busy) }),
-          h('button', { type: 'submit', className: 'ag-todo-addbtn', disabled: Boolean(busy) || !draft.trim() }, '+ 添加')),
+          h('input', { className: 'ag-todo-input', value: draft, onChange: e => setDraft(e.target.value), maxLength: 400, placeholder: locked ? '正在检测完成情况，请稍候…' : '添加一件事，按回车保存…', 'aria-label': '添加新的待办事项', disabled: Boolean(busy) || Boolean(locked) }),
+          h('button', { type: 'submit', className: 'ag-todo-addbtn', disabled: Boolean(busy) || Boolean(locked) || !draft.trim() }, '+ 添加')),
         items.pending.length ? h('ul', { className: 'ag-todo-list', 'aria-label': '待办事项' }, items.pending.map(item => h('li', { className: 'ag-todo-item', key: item.line },
           h('label', { className: 'ag-todo-label' },
-            h('input', { type: 'checkbox', className: 'ag-todo-check', checked: false, disabled: Boolean(busy), onChange: () => toggle(item, true), 'aria-label': '完成：' + item.text }),
+            h('input', { type: 'checkbox', className: 'ag-todo-check', checked: false, disabled: Boolean(busy) || Boolean(locked), onChange: () => toggle(item, true), 'aria-label': '完成：' + item.text }),
             h('span', { className: 'ag-todo-text' }, item.text)),
-          h('button', { type: 'button', className: 'ag-todo-del', disabled: Boolean(busy), onClick: () => remove(item), title: '删除这条待办', 'aria-label': '删除：' + item.text }, '×')))) : total ? h('div', { className: 'ag-todo-empty' }, h(Icon.check, 20), '这一件清单，清空了。') : h('div', { className: 'ag-todo-empty' }, '在上面写下一件要做的事。若是旧版纯文字档案，可点右上角「编辑档案」，把事项改为「- [ ] 内容」的复选框行。'),
+          h('button', { type: 'button', className: 'ag-todo-del', disabled: Boolean(busy) || Boolean(locked), onClick: () => remove(item), title: '删除这条待办', 'aria-label': '删除：' + item.text }, '×')))) : total ? h('div', { className: 'ag-todo-empty' }, h(Icon.check, 20), '这一件清单，清空了。') : h('div', { className: 'ag-todo-empty' }, '在上面写下一件要做的事。若是旧版纯文字档案，可点右上角「编辑档案」，把事项改为「- [ ] 内容」的复选框行。'),
         items.completed.length ? h('div', { className: 'ag-todo-done' },
           h('button', { type: 'button', className: 'ag-todo-done-toggle', 'aria-expanded': showDone ? 'true' : 'false', onClick: () => setShowDone(!showDone) }, h('span', null, '已完成 · ' + items.completed.length), h('span', { className: 'ag-todo-caret ' + (showDone ? 'open' : '') }, '⌄')),
           showDone ? h('ul', { className: 'ag-todo-list ag-todo-done-list', 'aria-label': '已完成事项' }, items.completed.map(item => h('li', { className: 'ag-todo-item is-done', key: item.line },
             h('label', { className: 'ag-todo-label' },
-              h('input', { type: 'checkbox', className: 'ag-todo-check', checked: true, disabled: Boolean(busy), onChange: () => toggle(item, false), 'aria-label': '恢复为待办：' + item.text }),
+              h('input', { type: 'checkbox', className: 'ag-todo-check', checked: true, disabled: Boolean(busy) || Boolean(locked), onChange: () => toggle(item, false), 'aria-label': '恢复为待办：' + item.text }),
               h('span', { className: 'ag-todo-text' }, item.text)),
-            h('button', { type: 'button', className: 'ag-todo-del', disabled: Boolean(busy), onClick: () => remove(item), title: '删除这条已办', 'aria-label': '删除：' + item.text }, '×')))) : null) : null,
-        h('p', { className: 'ag-todo-hint' }, '勾选即完成，自动保存并留旧版备份；取消勾选可恢复。'))
+            h('button', { type: 'button', className: 'ag-todo-del', disabled: Boolean(busy) || Boolean(locked), onClick: () => remove(item), title: '删除这条已办', 'aria-label': '删除：' + item.text }, '×')))) : null) : null,
+        h('p', { className: 'ag-todo-hint' }, locked ? '正在核对最近的对话证据，完成后会在这里给出依据并自动勾选。' : '勾选即完成，自动保存并留旧版备份；取消勾选可恢复。「检测」不登录任何平台账号，只把至多 24 条本地脱敏对话节选，发给你在下方设置里选好的 DSH 模型；只有你本人原话明确说完成、且逐字核对通过的，才会自动勾选。'))
     }
-    function MdPanel({ id, meta, content, dirty, loading, editing, error, saving, onEdit, onCancel, onChange, onSave, onReload, onDownload, autoLedger, onCopyLedger, taskItems, feedbackStats, onFeedback, onTaskStatus, onToast, onTodoResult }) {
+    function MdPanel({ id, meta, content, dirty, loading, editing, error, saving, onEdit, onCancel, onChange, onSave, onReload, onDownload, autoLedger, onCopyLedger, taskItems, feedbackStats, onFeedback, onTaskStatus, onToast, onTodoResult, detecting, onDetect, detectBlocked, checkReport }) {
       const canSave = dirty && !saving
       const lines = content ? content.split('\n').length : 0
       const [acting, setActing] = useState('')
@@ -235,13 +302,18 @@ window.__ModuleLoader__.load({
               h('p', { className: 'ag-panel-sub' }, meta ? meta.subtitle : '本地保存 · 不上传云端'))),
           h('div', { className: 'ag-panel-actions' },
             meta ? h('span', { className: 'ag-rev', title: '每次写入都会递增修订号，并保留旧版备份' }, 'r' + meta.rev, ' · ', fmtCount((content || '').length), ' 字符') : null,
+            meta && id === 'todo' && !editing ? h('button', {
+              type: 'button', className: 'ag-btn ag-detect-btn', onClick: onDetect, 'aria-busy': detecting ? 'true' : 'false', 'aria-label': detecting ? '正在检测待办事项完成情况' : '检测待办事项完成情况并自动办结',
+              disabled: Boolean(detecting) || Boolean(saving) || Boolean(loading) || Boolean(dirty) || Boolean(detectBlocked),
+              title: detecting ? '正在核对近 24 条脱敏对话证据，请稍候；完成后会标出每项的依据' : dirty ? '这份清单有未保存的修改，请先保存或放弃修改，再开始检测' : (detectBlocked || '点击可检测待办事项完成情况并完成自动办结'),
+            }, detecting ? h('span', { className: 'ag-detect-spinner', 'aria-hidden': 'true' }) : h(Icon.spark, 15), detecting ? '检测中…' : '检测') : null,
             meta ? h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: onDownload, title: '导出这份 Markdown 档案' }, h(Icon.download, 15), '导出') : null,
             meta ? h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: onReload, disabled: saving || loading, title: dirty ? '放弃修改并重新载入' : '重新读取本地文件' }, h(Icon.refresh, 15), dirty ? '放弃修改' : '重新载入') : null,
             meta ? (editing
               ? h(React.Fragment, null,
                 h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: onCancel, disabled: saving }, '取消编辑'),
                 h('button', { type: 'button', className: 'ag-btn ag-btn-primary', onClick: onSave, disabled: !canSave }, h(Icon.save, 15), saving ? '保存中…' : '保存修改'))
-              : h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', onClick: onEdit, disabled: loading || saving }, h(Icon.edit, 15), '编辑档案')) : null))
+              : h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', onClick: onEdit, disabled: loading || saving || Boolean(detecting) }, h(Icon.edit, 15), '编辑档案')) : null))
         ,
         h('div', { className: 'ag-doc-meta' },
           h('span', { className: 'ag-dot ' + (dirty ? 'amber' : 'green') }), dirty ? '有未保存的修改' : editing ? '编辑模式 · Ctrl / ⌘ + S 保存' : id === 'todo' ? '清单模式 · 勾选即完成，自动保存' : '只读预览 · 修改请点右上角「编辑档案」',
@@ -270,7 +342,7 @@ window.__ModuleLoader__.load({
           (editing ? h('div', { className: 'ag-editor-wrap' },
             h('textarea', { className: 'ag-editor', value: content, spellCheck: false, 'aria-label': '编辑 ' + (meta ? meta.title : '档案'), onChange: e => onChange(e.target.value), onKeyDown: e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty && !saving) onSave() } } }),
             h('div', { className: 'ag-editor-foot' }, h('span', null, 'Markdown 源码 · 修改保存在本机；旧版会自动留一份备份'), h('span', { className: 'ag-kbd' }, navigator.platform.indexOf('Mac') >= 0 ? '⌘' : 'Ctrl', ' + S 保存')))
-            : id === 'todo' ? h('div', { className: 'ag-paper ag-todo-paper' }, h(TodoChecklist, { meta, content, onResult: onTodoResult, onToast })) : h('div', { className: 'ag-paper' }, h(MarkdownView, { text: content })))
+            : id === 'todo' ? h('div', { className: 'ag-paper ag-todo-paper' }, h(TodoChecklist, { meta, content, onResult: onTodoResult, onToast, locked: Boolean(detecting), checkReport })) : h('div', { className: 'ag-paper' }, h(MarkdownView, { text: content })))
       )
     }
     function AutoLedgerCompute(status, id) {
@@ -358,6 +430,7 @@ window.__ModuleLoader__.load({
       const latestAudit = status.audits && status.audits[0]
       const auditChecks = latestAudit && Array.isArray(latestAudit.checks) ? latestAudit.checks.filter(c => c.verdict === 'review') : []
       const auditTokens = Number(usage.auditTokens || 0)
+      const checkTokens = Number(usage.checkTokens || 0)
       const loadModels = useCallback(async () => {
         setModelsLoading(true); setModelsErr('')
         try { const v = await api('models'); setModels(v.models || []) } catch (e) { setModelsErr(e.message) } finally { setModelsLoading(false) }
@@ -404,15 +477,15 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ag-setting-row' },
             h('div', { className: 'ag-setting-copy' }, h('strong', null, 'AI 精炼与阶段整合 · 主动把经验变聪明'), h('p', null, '开启后，每轮结束约 10 秒先让第二大脑模型理解这一轮：提炼目标、结论、可迁移经验、明确待办与协作偏好；每积累 ' + (status.settings.synthesisEvery || 4) + ' 轮精炼记忆，再自动做一次阶段整合，把多次经历归纳成阶段画像、做事习惯、偏好候选和未闭环线索，并更新「最近关注」。单轮失败退回轻量记录，阶段整合失败下批重试，不丢已有成果。')),
             h(Toggle, { checked: status.settings.autoRefine, onChange: toggleRefine, disabled: busy === 'refine' || (!status.settings.autoRefine && !selVal && (modelsLoading || !models.length)), label: 'AI 精炼与阶段整合' })),
-          status.settings.autoRefine ? h('div', { className: 'ag-model-row' },
+          h('div', { className: 'ag-model-row' },
             h('label', { htmlFor: 'ag-model-select' }, '第二大脑模型'),
             h('select', { id: 'ag-model-select', className: 'ag-select', value: selVal, disabled: busy === 'model' || modelsLoading, onChange: e => chooseModel(e.target.value) },
               !models.length ? h('option', { value: '' }, modelsLoading ? '正在读取可用模型…' : '还没有读取到模型') : null,
-              !selVal && models.length ? h('option', { value: '' }, '请选择本次精炼用的模型') : null,
+              !selVal && models.length ? h('option', { value: '' }, '请选择第二大脑用的模型') : null,
               models.map((m, i) => h('option', { key: i, value: m.provider + '|||' + m.model }, (m.providerName || m.provider) + ' · ' + (m.name || m.model)))),
             h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: loadModels, disabled: modelsLoading }, h(Icon.refresh, 14), modelsLoading ? '读取中' : '换一批'),
             modelsErr ? h('span', { className: 'ag-inline-error' }, '读取模型失败：' + modelsErr) : null,
-            h('p', { className: 'ag-setting-hint' }, '这里只列出当前已配置且能查询到目录的对话模型；只用于阅读节选、提炼记忆与阶段归纳，不会自动操作电脑。优先选便宜、稳定、擅长中文归纳的模型；模型没按约定返回 JSON 时会重试，仍失败则保留轻量结果。')) : null,
+            h('p', { className: 'ag-setting-hint' }, '这里只列出当前 DSH 已配置且能查到目录的对话模型，用于 AI 精炼、阶段整合、质量抽检和你手动点击的「检测」，不会自动操作电脑。只选模型不会开启自动云调用；是否自动精炼由上面的开关单独决定。新装用户也可以先在这里选好模型，再回待办点「检测」。')) ,
           status.settings.autoRefine ? h('div', { className: 'ag-setting-row ag-subrow' },
             h('div', { className: 'ag-setting-copy' }, h('strong', null, '每几轮精炼记忆做一次阶段整合'), h('p', null, '默认 4 轮，范围 2–20。阶段整合会带上：已确认的对话规则、最近至多 16 轮精炼记忆、上一版阶段摘要，所以它能修正旧判断、发现跨会话的习惯和还没闭环的事。')),
             h('div', { className: 'ag-delay' }, h('input', { type: 'number', min: 2, max: 20, step: 1, value: everyDraft, 'aria-label': '阶段整合间隔轮数', onChange: e => setEveryDraft(e.target.value) }), h('span', null, '轮'), h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', disabled: busy === 'every' || String(status.settings.synthesisEvery || 4) === String(everyDraft) || !Number.isFinite(Number(everyDraft)) || Number(everyDraft) < 2 || Number(everyDraft) > 20, onClick: () => update({ synthesisEvery: Number(everyDraft) }, 'every') }, '应用'))) : null,
@@ -447,8 +520,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ag-setting-row' },
             h('div', { className: 'ag-setting-copy' }, h('strong', null, '最近一次自动整理'), h('p', null, latest ? [latest.status === 'done' ? '已完成' : latest.status === 'scheduled' ? '等待中（约 ' + Math.max(0, Math.ceil(((latest.dueAt || 0) - Date.now()) / 1000)) + ' 秒后）' : latest.status === 'running' ? '正在整理' : latest.status === 'failed' ? '失败' : latest.status === 'cancelled' ? '已取消' : latest.status === 'skipped' ? '已跳过' : latest.status, latest.status === 'done' ? ' · ' + (latest.turns || 0) + ' 轮 · ' + (latest.mode === 'refined' ? 'AI 精炼' : '轻量 · 0 token') : '', latest.error ? ' · ' + latest.error : '', latest.task && latest.status === 'failed' ? ' · ' + latest.task : ''].filter(Boolean).join('') : '开启大开关并完成一轮对话后，这里会显示结果。')),
             status.enabled && latest && (latest.status === 'failed' || latest.status === 'interrupted' || latest.status === 'cancelled') && latest.sessionId ? h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', disabled: busy === 'retry', onClick: retry }, h(Icon.refresh, 14), busy === 'retry' ? '重试中…' : '重试上次整理') : null),
-          h('div', { className: 'ag-usage-line' }, h(Icon.info, 14), h('span', null, '模型实际报告的用量：AI 精炼 ' + fmtCount(usage.refineCalls || 0) + ' 次，合计 ' + fmtCount(usage.refineTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.refineInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.refineCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.refineOutputTokens || 0) + '）；阶段整合 ' + fmtCount(usage.synthesisCalls || 0) + ' 次，合计 ' + fmtCount(usage.synthesisTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.synthesisInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.synthesisCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.synthesisOutputTokens || 0) + '）；质量抽检 ' + fmtCount(usage.auditCalls || 0) + ' 次，合计 ' + fmtCount(auditTokens) + ' token（未缓存输入 ' + fmtCount(usage.auditInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.auditCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.auditOutputTokens || 0) + '）。失败重试：精炼 ' + fmtCount(usage.refineFailed || 0) + ' 次，阶段 ' + fmtCount(usage.synthesisFailed || 0) + ' 次，抽检 ' + fmtCount(usage.auditFailed || 0) + ' 次；隐私预检暂停上云：精炼 ' + fmtCount(usage.refinePrivacyPaused || 0) + ' 次，阶段 ' + fmtCount(usage.synthesisPrivacyPaused || 0) + ' 次，抽检 ' + fmtCount(usage.auditPrivacyPaused || 0) + ' 次。合计来自模型报告的 totalTokens；缓存命中通常比未缓存输入便宜。这里只统计本插件主动调用，不等于整日账单。')),
-          h('div', { className: 'ag-settings-foot' }, h(Icon.lock, 14), h('span', null, '四册与备份只保存在这台电脑：', h('code', null, status.docsDir || '本地数据目录'), '；旧版放在同级的 backups 文件夹。开启云精炼后，单轮节选（通常为提问与最终回答各至多约 1600 字的压缩节选）与已确认规则会发给所选模型；阶段整合发送最近至多 16 轮精炼记忆、旧阶段摘要与反馈状态；抽检发送至多 3 条原始问答节选和对应归纳，不发送整本三册。默认的隐私预检会暂停命中敏感主题的请求，常见密钥、邮箱、手机号会被遮蔽；但关键词与正则不是完整保险，仍不宜把正式公文、真实名单、病历或凭据原文交给云模型，必要时请关闭总开关或云精炼。'))
+          h('div', { className: 'ag-usage-line' }, h(Icon.info, 14), h('span', null, '模型实际报告的用量：AI 精炼 ' + fmtCount(usage.refineCalls || 0) + ' 次，合计 ' + fmtCount(usage.refineTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.refineInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.refineCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.refineOutputTokens || 0) + '）；阶段整合 ' + fmtCount(usage.synthesisCalls || 0) + ' 次，合计 ' + fmtCount(usage.synthesisTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.synthesisInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.synthesisCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.synthesisOutputTokens || 0) + '）；质量抽检 ' + fmtCount(usage.auditCalls || 0) + ' 次，合计 ' + fmtCount(auditTokens) + ' token（未缓存输入 ' + fmtCount(usage.auditInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.auditCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.auditOutputTokens || 0) + '）；待办检测 ' + fmtCount(usage.checkCalls || 0) + ' 次，合计 ' + fmtCount(checkTokens) + ' token（未缓存输入 ' + fmtCount(usage.checkInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.checkCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.checkOutputTokens || 0) + '）。失败重试：精炼 ' + fmtCount(usage.refineFailed || 0) + ' 次，阶段 ' + fmtCount(usage.synthesisFailed || 0) + ' 次，抽检 ' + fmtCount(usage.auditFailed || 0) + ' 次，待办检测 ' + fmtCount(usage.checkFailed || 0) + ' 次；隐私预检暂停上云：精炼 ' + fmtCount(usage.refinePrivacyPaused || 0) + ' 次，阶段 ' + fmtCount(usage.synthesisPrivacyPaused || 0) + ' 次，抽检 ' + fmtCount(usage.auditPrivacyPaused || 0) + ' 次，待办检测 ' + fmtCount(usage.checkPrivacyPaused || 0) + ' 次。合计来自模型报告的 totalTokens；缓存命中通常比未缓存输入便宜。这里只统计本插件主动调用，不等于整日账单。')),
+          h('div', { className: 'ag-settings-foot' }, h(Icon.lock, 14), h('span', null, '四册与备份只保存在这台电脑：', h('code', null, status.docsDir || '本地数据目录'), '；旧版放在同级的 backups 文件夹。开启云精炼后，单轮节选（通常为提问与最终回答各至多约 1600 字的压缩节选）与已确认规则会发给所选模型；阶段整合发送最近至多 16 轮精炼记忆、旧阶段摘要与反馈状态；抽检发送至多 3 条原始问答节选和对应归纳，不发送整本三册。你点「检测」时，只把未命中隐私预检的待办文字和至多 24 条本地脱敏、通过预检的对话节选发给所选模型；不发送整本三册，也不登录或连接淘宝、微信等外部平台账号，检测结果只来自本插件已保存的对话。默认的隐私预检会暂停命中敏感主题的请求，常见密钥、邮箱、手机号会被遮蔽；但关键词与正则不是完整保险，仍不宜把正式公文、真实名单、病历或凭据原文交给云模型，必要时请关闭总开关或云精炼。'))
         ) : null
       )
     }
@@ -462,10 +535,11 @@ window.__ModuleLoader__.load({
       const [editing, setEditing] = useState(false)
       const [docErr, setDocErr] = useState('')
       const [saving, setSaving] = useState(false)
+      const [detecting, setDetecting] = useState(false)
       const [toggling, setToggling] = useState(false)
       const [toast, setToast] = useState('')
       const [tick, setTick] = useState(Date.now())
-      const ref = useRef({ tab, dirty, meta: null, req: 0, toastTimer: null, mounted: true })
+      const ref = useRef({ tab, dirty, meta: null, req: 0, toastTimer: null, mounted: true, detecting: false })
       ref.current.tab = tab; ref.current.dirty = dirty
       const showToast = useCallback((msg) => { setToast(msg); if (ref.current.toastTimer) clearTimeout(ref.current.toastTimer); ref.current.toastTimer = setTimeout(() => { if (ref.current.mounted) setToast('') }, 3200) }, [])
       const refreshStatus = useCallback(async () => {
@@ -507,12 +581,14 @@ window.__ModuleLoader__.load({
       }
       const switchTab = (id) => {
         if (id === tab) return
+        if (detecting) { showToast('检测还在进行：完成后会回到清单查看依据，先不切换模块'); return }
         if (dirty && !window.confirm('当前档案有未保存的修改，切换页面会丢弃它们。确定切换吗？')) return
         setTab(id); setEditing(false); setDirty(false); setDocErr('')
         if (id !== 'sync') loadDoc(id, false)
         else refreshStatus()
       }
       const reload = () => {
+        if (detecting) { showToast('检测还在进行，等结果出来后再重新载入'); return }
         if (dirty && !window.confirm('放弃这份档案里尚未保存的修改，重新读取本地文件？')) return
         setEditing(false); loadDoc(tab, false); if (tab === 'rules' || tab === 'todo') refreshStatus()
       }
@@ -521,6 +597,38 @@ window.__ModuleLoader__.load({
         setSaving(true); setDocErr('')
         try { const v = await api('saveDoc', { id: tab, content: doc.content, expectedRev: doc.meta.rev }); const m = Object.assign({}, doc.meta, v.meta); setDoc(d => Object.assign({}, d, { meta: m })); ref.current.meta = m; setDirty(false); setEditing(false); showToast('已保存 r' + m.rev + '，旧版本已备份'); await refreshStatus() }
         catch (e) { setDocErr(e.message) } finally { setSaving(false) }
+      }
+      const detectTodos = async () => {
+        if (ref.current.detecting || detecting || editing || dirty || saving || loadingDoc) return
+        const m = ref.current.meta
+        if (!m || ref.current.tab !== 'todo') return
+        ref.current.detecting = true
+        setDetecting(true); setDocErr(''); showToast('开始检测：正在用你在 DSH 里配置的模型核对最近的脱敏对话；单次最长约 2 分钟，失败会自动重试一次…')
+        try {
+          const r = await api('checkTodos', { expectedRev: m.rev })
+          if (!ref.current.mounted) return
+          if (ref.current.tab === 'todo') {
+            setDoc(d => Object.assign({}, d, { meta: r.meta || d.meta, content: r.content ?? d.content }))
+            ref.current.meta = r.meta || ref.current.meta
+            setDirty(false); setEditing(false); setDocErr('')
+          }
+          await refreshStatus()
+          const rep = r.report || {}
+          const n = Number(rep.applied || 0)
+          if (rep.error) showToast('检测未完成：' + rep.error.slice(0, 46) + '，详情见清单顶部')
+          else if (n > 0) showToast('检测完成：已依据你本人原话中确认的完成依据自动勾选 ' + n + ' 项待办，依据已展示')
+          else if (rep.note) showToast('检测完成：' + rep.note.slice(0, 44))
+          else showToast('检测完成：没有足够确证，这次没有勾选任何待办；可展开原因查看')
+        } catch (e) {
+          if (ref.current.mounted) {
+            setDocErr('检测没有完成：' + (e.message || String(e)))
+            showToast('检测没有完成：' + (e.message || String(e)))
+            await refreshStatus()
+          }
+        } finally {
+          ref.current.detecting = false
+          if (ref.current.mounted) setDetecting(false)
+        }
       }
       const download = () => { if (doc.meta) downloadText(doc.meta.file, doc.content, 'text/markdown') }
       const copyLedger = async () => {
@@ -593,9 +701,9 @@ window.__ModuleLoader__.load({
             h('span', { className: 'ag-tab-no' }, t.no),
             h('span', { className: 'ag-tab-text' }, h('strong', null, t.label), h('small', null, t.hint)),
             t.id === 'memory' || t.id === 'experience' ? (stats.totalTurns ? h('span', { className: 'ag-tab-badge' }, fmtCount(stats.totalTurns)) : null) : t.id === 'sync' && s.sync.batches ? h('span', { className: 'ag-tab-badge' }, s.sync.batches) : null))),
-      tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger, taskItems: s.taskItems || [], feedbackStats: s.feedbackStats || {}, onFeedback: sendFeedback, onTaskStatus: setTaskStatus, onToast: showToast, onTodoResult: v => { setDoc(d => Object.assign({}, d, { meta: v.meta || d.meta, content: v.content ?? d.content })); setDirty(false); setDocErr(''); refreshStatus() } }),
+      tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, detecting, onDetect: detectTodos, detectBlocked: !s.enabled ? '请先勾选「懂你」总开关（面板顶部或输入条），再检测待办完成情况' : (!settings.provider || !settings.model) ? '请先在成长引擎设置里选择一个总结模型，再检测待办完成情况' : (tab === 'todo' && !loadingDoc && doc.content && !parseTodoMarkdown(doc.content).pending.length) ? '当前没有未完成的待办，无需检测' : '', checkReport: s.todoCheck || null, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger, taskItems: s.taskItems || [], feedbackStats: s.feedbackStats || {}, onFeedback: sendFeedback, onTaskStatus: setTaskStatus, onToast: showToast, onTodoResult: v => { setDoc(d => Object.assign({}, d, { meta: v.meta || d.meta, content: v.content ?? d.content })); setDirty(false); setDocErr(''); refreshStatus() } }),
         h(SettingsPanel, { status: s, onRefresh: refreshStatus }),
-        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.5.1 · 四册与备份都在本机 · 可勾选待办、输入条双开关'), h('span', null, '记忆是参考，不是命令；AI 归纳的偏好先当候选，正式规则由你确认。')),
+        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.6.1 · 四册与备份都在本机 · 可勾选待办、输入条双开关、按本人原话核对检测'), h('span', null, '记忆是参考，不是命令；AI 归纳的偏好先当候选，正式规则由你确认。')),
         h(Toast, { text: toast })
       )
     }
@@ -821,12 +929,47 @@ window.__ModuleLoader__.load({
 .ag-todo-error { margin:0 0 12px; }
 .ag-dark .ag-todo-addbtn { color:#5eead4; background:rgba(45,212,191,.13); border-color:rgba(45,212,191,.34); } .ag-dark .ag-todo-addbtn:hover:not(:disabled) { background:rgba(45,212,191,.21); }
 /* Composer quick controls: label first, then a real square checkbox with a green check. */
+.ag-detect-btn { padding:0 12px; color:var(--dsw-alias-label-primary,#065f46); background:linear-gradient(135deg,rgba(16,185,129,.20),rgba(20,184,166,.11)); border-color:rgba(20,184,166,.42); }
+.ag-detect-btn:hover:not(:disabled) { background:linear-gradient(135deg,rgba(16,185,129,.30),rgba(20,184,166,.18)); border-color:rgba(45,212,191,.68); }
+.ag-detect-btn > svg { flex:none; }
+.ag-detect-spinner { flex:none; width:13px; height:13px; border-radius:50%; border:2px solid currentColor; border-right-color:transparent; animation:ag-detect-rotate .8s linear infinite; }
+@keyframes ag-detect-rotate { to { transform:rotate(360deg); } }
+.ag-detect-report { margin:0 0 13px; padding:11px 13px 10px; border-radius:12px; border:1px solid color-mix(in srgb,var(--dsw-alias-border-l2,#94a3b8) 62%,transparent); background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,#f1f5f9) 62%,transparent); color:var(--dsw-alias-label-primary,#17212b); font-size:12px; line-height:1.65; }
+.ag-detect-report.has-done { border-color:rgba(16,185,129,.36); background:linear-gradient(135deg,rgba(16,185,129,.10),rgba(16,185,129,.025)); }
+.ag-detect-report.has-error { border-color:rgba(248,113,113,.38); }
+.ag-detect-head { display:flex; align-items:center; justify-content:space-between; gap:6px 12px; flex-wrap:wrap; margin-bottom:5px; }
+.ag-detect-title { display:flex; align-items:center; gap:6px; color:var(--dsw-alias-label-primary,#17212b); }
+.ag-detect-title > svg { color:#10b981; flex:none; }
+.ag-detect-title > strong { font-size:12.5px; font-weight:650; }
+.ag-detect-when { font-size:10.5px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-detect-chips { display:flex; flex-wrap:wrap; gap:5px; }
+.ag-detect-chip { padding:1px 7px; border-radius:999px; font-size:10.5px; font-weight:600; background:color-mix(in srgb,var(--dsw-alias-label-secondary,#64748b) 13%,transparent); color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-detect-chip.is-done { color:#059669; background:rgba(16,185,129,.13); }
+.ag-detect-chip.is-uncertain,.ag-detect-chip.is-paused { color:#b45309; background:rgba(245,158,11,.13); }
+.ag-detect-summary,.ag-detect-note { margin:4px 0 0; color:var(--dsw-alias-label-primary,#17212b); }
+.ag-detect-note { color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-detect-error { display:flex; align-items:flex-start; gap:6px; margin:6px 0; padding:7px 9px; border-radius:8px; background:rgba(239,68,68,.10); color:var(--dsw-alias-state-error-primary,#b91c1c); }
+.ag-detect-error > svg { flex:none; margin-top:3px; }
+.ag-detect-closed { list-style:none; margin:9px 0 0; padding:0; display:flex; flex-direction:column; gap:7px; }
+.ag-detect-closed > li { padding:8px 10px; border-radius:9px; background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 68%,transparent); border:1px solid rgba(16,185,129,.20); }
+.ag-detect-task { display:flex; align-items:flex-start; gap:6px; font-weight:600; color:var(--dsw-alias-label-primary,#17212b); }
+.ag-detect-task > svg { flex:none; margin-top:3px; color:#10b981; }
+.ag-detect-quote { margin:5px 0 4px 21px; padding:2px 0 2px 9px; border-left:2px solid #10b981; color:var(--dsw-alias-label-primary,#17212b); font-size:12px; line-height:1.65; overflow-wrap:anywhere; }
+.ag-detect-source { margin-left:21px; font-size:10.5px; line-height:1.6; color:var(--dsw-alias-label-secondary,#64748b); overflow-wrap:anywhere; }
+.ag-detect-details { margin-top:8px; font-size:11px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-detect-details summary { cursor:pointer; width:fit-content; max-width:100%; border-radius:5px; }
+.ag-detect-details summary:hover { color:var(--dsw-alias-label-primary,#17212b); }
+.ag-detect-details ul { margin:6px 0 0; padding:0 0 0 18px; display:flex; flex-direction:column; gap:4px; overflow-wrap:anywhere; }
+.ag-detect-details li strong { margin-right:6px; color:var(--dsw-alias-label-primary,#17212b); font-weight:550; }
+.ag-detect-foot { display:flex; align-items:flex-start; gap:5px; margin-top:9px; padding-top:8px; border-top:1px dashed color-mix(in srgb,var(--dsw-alias-border-l1,#e2e8f0) 90%,transparent); font-size:10.5px; line-height:1.65; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-detect-foot > svg { flex:none; margin-top:3px; }
+@media (prefers-color-scheme:dark) { .ag-detect-chip.is-done { color:#6ee7b7; } .ag-detect-chip.is-uncertain,.ag-detect-chip.is-paused { color:#fbbf24; } .ag-detect-error { color:#fca5a5; } }
 .ag-mini { position:relative; display:inline-flex; align-items:center; gap:3px; flex:none; height:30px; padding:0 2px; margin:0 1px; vertical-align:middle; }
-.ag-mini-btn { height:28px; display:inline-flex; align-items:center; gap:6px; padding:0 7px; margin:0; border:0; border-radius:8px; background:transparent; color:var(--dsw-alias-label-secondary,#64748b); font:inherit; font-size:12px; line-height:1; font-weight:600; white-space:nowrap; cursor:pointer; transition:background .16s,color .16s,opacity .16s; }
+.ag-mini-btn { height:28px; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:0 7px; margin:0; border:0; border-radius:8px; background:transparent; color:var(--dsw-alias-label-primary,#17212b); font-family:inherit; font-size:13px; line-height:20px; font-weight:500; letter-spacing:normal; white-space:nowrap; cursor:pointer; transition:background .16s,color .16s,opacity .16s; }
 .ag-mini-btn:hover:not(:disabled) { background:rgba(16,185,129,.075); color:var(--dsw-alias-label-primary,#17212b); }
 .ag-mini-btn:focus-visible { outline:2px solid #10b981; outline-offset:1px; }
 .ag-mini-btn:disabled { cursor:not-allowed; } .ag-mini-btn[data-kind="refine"]:disabled { opacity:.4; }
-.ag-mini-btn.is-on { color:var(--dsw-alias-label-primary,#17212b); font-weight:700; } .ag-mini-btn.is-on[data-kind="master"] { color:#047857; } .ag-mini-btn.is-on[data-kind="refine"] { color:#047857; }
+.ag-mini-btn.is-on { color:var(--dsw-alias-label-primary,#17212b); font-weight:500; } .ag-mini-btn.is-on[data-kind="master"], .ag-mini-btn.is-on[data-kind="refine"] { color:var(--dsw-alias-label-primary,#17212b); }
 .ag-mini-box { display:inline-flex; align-items:center; justify-content:center; flex:none; width:16px; height:16px; box-sizing:border-box; border-radius:4.5px; border:1.5px solid rgba(100,116,139,.62); background:rgba(255,255,255,.35); color:transparent; transition:background .18s,border-color .18s,box-shadow .18s,transform .12s; }
 .ag-mini-box svg { display:block; width:13px; height:13px; overflow:visible; }
 .ag-mini-box path { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; stroke-dasharray:17; stroke-dashoffset:17; }
@@ -841,7 +984,7 @@ window.__ModuleLoader__.load({
 .ag-mini-note { position:absolute; left:50%; bottom:calc(100% + 8px); transform:translateX(-50%); z-index:70; max-width:280px; padding:6px 10px; border-radius:8px; background:#16232b; color:#f0fdfa; font-size:11px; line-height:1.5; white-space:nowrap; box-shadow:0 5px 18px rgba(0,0,0,.24); pointer-events:none; }
 .ag-mini-note.is-error { background:#7f1d1d; color:#fff; }
 .ag-dark .ag-mini-btn { color:#cbd5e1; } .ag-dark .ag-mini-btn:hover:not(:disabled) { color:#ecfdf5; background:rgba(52,211,153,.1); }
-.ag-dark .ag-mini-btn.is-on[data-kind="master"], .ag-dark .ag-mini-btn.is-on[data-kind="refine"] { color:#6ee7b7; }
+.ag-dark .ag-mini-btn.is-on[data-kind="master"], .ag-dark .ag-mini-btn.is-on[data-kind="refine"] { color:#f1f5f9; }
 .ag-dark .ag-mini-box { border-color:rgba(148,163,184,.65); background:rgba(30,41,59,.45); }
 .ag-dark .ag-mini-box.is-checked { color:#6ee7b7; border-color:#34d399; background:linear-gradient(145deg,rgba(16,185,129,.30),rgba(52,211,153,.10)); box-shadow:0 0 0 2px rgba(52,211,153,.12),inset 0 1px 0 rgba(255,255,255,.14); }
 @container (max-width:980px) { .ag-hero { grid-template-columns:auto minmax(0,1fr); } .ag-master { grid-column:1 / -1; justify-self:start; } .ag-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .ag-tabs { flex-wrap:wrap; } .ag-tab { flex:1 1 160px; } .ag-step-line { display:none; } .ag-sync-flow { gap:9px 14px; } }
@@ -906,8 +1049,8 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'ag-mini', role: 'group', 'aria-label': '第二大脑快捷开关', 'aria-busy': busy ? 'true' : 'false' },
         h('style', null, CSS),
         noteNode,
-        h('button', { type: 'button', className: 'ag-mini-btn ' + (masterOn ? 'is-on' : ''), 'data-kind': 'master', 'aria-pressed': masterOn ? 'true' : 'false', 'aria-label': (masterOn ? '懂你已勾选，点击取消' : '懂你未勾选，点击开启'), disabled: Boolean(busy), onClick: () => toggle('master'), title: masterOn ? '懂你已勾选：自动记录并在每轮后约 10 秒整理；点一下取消' : '懂你未勾选：点一下开启自动记录、规则注入与约 10 秒后的自动整理' }, h('span', null, '懂你'), checkbox(masterOn, 'master')),
-        h('button', { type: 'button', className: 'ag-mini-btn ' + (refineActive ? 'is-on' : ''), 'data-kind': 'refine', 'aria-pressed': refineActive ? 'true' : 'false', 'aria-label': refineActive ? '精炼已勾选，点击取消' : (!masterOn ? '精炼暂不可用，请先勾选懂你' : '精炼未勾选，点击开启'), disabled: Boolean(busy) || !masterOn, onClick: () => toggle('refine'), title: !masterOn ? (refineOn ? '精炼已勾选，但懂你未勾选时不会运行；先勾选懂你即可恢复' : '先勾选懂你，精炼才会运行') : refineOn ? '精炼与阶段整合已勾选：点一下只取消 AI 整理，基础留档继续' : '精炼未勾选：点一下让 AI 理解每轮，并每 4 轮整合经验' }, h('span', null, '精炼'), checkbox(refineActive, 'refine')))
+        h('button', { type: 'button', className: 'ag-mini-btn ' + (masterOn ? 'is-on' : ''), 'data-kind': 'master', 'aria-pressed': masterOn ? 'true' : 'false', 'aria-label': (masterOn ? '懂你已勾选，点击取消' : '懂你未勾选，点击开启'), disabled: Boolean(busy), onClick: () => toggle('master'), title: masterOn ? '懂你已勾选：自动记录并在每轮后约 10 秒整理；点一下取消' : '懂你未勾选：点一下开启自动记录、规则注入与约 10 秒后的自动整理' }, checkbox(masterOn, 'master'), h('span', null, '懂你')),
+        h('button', { type: 'button', className: 'ag-mini-btn ' + (refineActive ? 'is-on' : ''), 'data-kind': 'refine', 'aria-pressed': refineActive ? 'true' : 'false', 'aria-label': refineActive ? '精炼已勾选，点击取消' : (!masterOn ? '精炼暂不可用，请先勾选懂你' : '精炼未勾选，点击开启'), disabled: Boolean(busy) || !masterOn, onClick: () => toggle('refine'), title: !masterOn ? (refineOn ? '精炼已勾选，但懂你未勾选时不会运行；先勾选懂你即可恢复' : '先勾选懂你，精炼才会运行') : refineOn ? '精炼与阶段整合已勾选：点一下只取消 AI 整理，基础留档继续' : '精炼未勾选：点一下让 AI 理解每轮，并每 4 轮整合经验' }, checkbox(refineActive, 'refine'), h('span', null, '精炼')))
     }
     const PanelIcon = (props) => svg(18, [h('path', { key: 'a', d: 'M12 22v-7' }), h('path', { key: 'b', d: 'M7 15c-3 0-5-2-5-5 0-1.8 1-3.3 2.5-4C5 5 6 4 6 3c1.8 0 3.4.7 4.5 2 1.1-1.3 2.7-2 4.5-2 0 1 1 2 1.5 3C18 6.7 19 8.2 19 10c0 3-2 5-5 5' }), h('path', { key: 'c', d: 'M12 15c0-3 2-5 5-5' }), h('path', { key: 'd', d: 'M12 15c0-2-1.5-4-4-4' })], props)
     return {
