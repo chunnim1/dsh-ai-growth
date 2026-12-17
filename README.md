@@ -53,11 +53,11 @@
 
 **方式二：Release 压缩包**
 
-从 [Releases](https://github.com/chunnim1/dsh-ai-growth/releases/tag/v0.3.1) 下载 `dsh-ai-growth-0.3.1.tgz`，在 DSH 插件管理中用本地包安装并重启。
+从 [Releases](https://github.com/chunnim1/dsh-ai-growth/releases/tag/v0.4.0) 下载 `dsh-ai-growth-0.4.0.tgz`，在 DSH 插件管理中用本地包安装并重启。
 
 自测：`npm test`（Node.js 22+；合成数据、临时目录，不接触真实档案）。
 
-> 升级自 0.2.3：保留原数据目录；新版本首次启动自动迁移设置、统计和旧用量。安装前建议备份自己的数据目录。插件市场若显示旧版本，请先确认版本号为 0.3.1 或直接从本仓库 Release 安装。
+> 从旧版升级：保留原数据目录；新版本首次启动自动迁移设置、统计和旧用量。安装前建议备份自己的数据目录。插件市场若显示旧版本，请先确认版本号为 0.4.0 或直接从本仓库 Release 安装。
 
 ## 配置与数据位置
 
