@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { digestMarkdown, formatAutoEntry } from '../lib/markdown.mjs?v=20261218a';
 import { redact, stripControl, clipChars } from '../lib/redact.mjs';
+import { FEEDBACK, isSuppressed, freshnessFor, taskKey, taskStatus, collectTaskItems, feedbackStats } from '../lib/memory.mjs?v=20261218c';
 
 export const DOC_META = [
   { id: 'rules', file: '01_AI属性与宿主画像.md', title: '对话规则', subtitle: 'AI 该是谁 · 怎么跟你配合', icon: '01' },
@@ -21,7 +22,7 @@ export const emptyState = () => ({
   schema: 1,
   revision: 0,
   enabled: false,
-  settings: { autoRefine: false, autoInject: true, delaySeconds: 10, provider: '', model: '', maxDocKb: 768, synthesisEvery: 4 },
+  settings: { autoRefine: false, autoInject: true, delaySeconds: 10, provider: '', model: '', maxDocKb: 768, synthesisEvery: 4, sensitiveGuard: true, autoAudit: true, auditEvery: 10 },
   docs: Object.fromEntries(DOC_META.map(d => [d.id, { ...d, rev: 1, updatedAt: 0, charCount: 0 }])),
   sessions: {},
   seenSeq: {},
@@ -37,9 +38,15 @@ export const emptyState = () => ({
   // Cumulative, AI-written understanding of recent turns. This is derived data,
   // always rebuilt from evidence and shown as "待验证"; it never becomes a rule.
   synthesis: null,
+  synthesisHistory: [],
+  // v0.4: owner corrections, finished/dismissed tasks, and small-sample quality audits.
+  taskFeedback: {},
+  audits: [],
+  synthesisAttemptedRefinedCount: 0,
+  auditAttemptedRefinedCount: 0,
   // The provider's totalTokens can include cache-hit input on top of inputTokens
   // and outputTokens. Keep the cache bucket separate so every displayed sum adds up.
-  usage: { refineCalls: 0, refineTokens: 0, refineInputTokens: 0, refineCacheReadTokens: 0, refineOutputTokens: 0, refineFailed: 0, synthesisCalls: 0, synthesisTokens: 0, synthesisInputTokens: 0, synthesisCacheReadTokens: 0, synthesisOutputTokens: 0, synthesisFailed: 0 },
+  usage: { refineCalls: 0, refineTokens: 0, refineInputTokens: 0, refineCacheReadTokens: 0, refineOutputTokens: 0, refineFailed: 0, synthesisCalls: 0, synthesisTokens: 0, synthesisInputTokens: 0, synthesisCacheReadTokens: 0, synthesisOutputTokens: 0, synthesisFailed: 0, auditCalls: 0, auditTokens: 0, auditInputTokens: 0, auditCacheReadTokens: 0, auditOutputTokens: 0, auditFailed: 0, refinePrivacyPaused: 0, synthesisPrivacyPaused: 0, auditPrivacyPaused: 0 },
   lastEventAt: 0,
   lastProcessedAt: 0,
   runtime: { startedAt: 0, listenerHits: 0, sessionEvents: 0 },
@@ -75,9 +82,12 @@ export class GrowthStore {
     catch (e) { if (e.code !== 'ENOENT') throw e; this.state = emptyState(); }
     const priorUsage = this.state.usage || {};
     this.state = { ...emptyState(), ...this.state, settings: { ...emptyState().settings, ...(this.state.settings || {}) }, docs: { ...emptyState().docs, ...(this.state.docs || {}) }, stats: { ...emptyState().stats, ...(this.state.stats || {}) }, sync: { ...emptyState().sync, ...(this.state.sync || {}) }, archive: { ...emptyState().archive, ...(this.state.archive || {}) }, usage: { ...emptyState().usage, ...priorUsage }, runtime: { startedAt: now(), listenerHits: 0, sessionEvents: 0 } };
+    this.state.taskFeedback = this.state.taskFeedback && typeof this.state.taskFeedback === 'object' ? this.state.taskFeedback : {};
+    this.state.audits = Array.isArray(this.state.audits) ? this.state.audits : [];
+    this.state.synthesisHistory = Array.isArray(this.state.synthesisHistory) ? this.state.synthesisHistory : [];
     // Older state files predate the cache bucket. Backfill only that missing bucket;
     // newer files keep the provider-reported value even when a provider rounds oddly.
-    for (const kind of ['refine', 'synthesis']) {
+    for (const kind of ['refine', 'synthesis', 'audit']) {
       const cacheKey = kind + 'CacheReadTokens';
       if (priorUsage[cacheKey] === undefined) {
         this.state.usage[cacheKey] = Math.max(0, Number(this.state.usage[kind + 'Tokens'] || 0) - Number(this.state.usage[kind + 'InputTokens'] || 0) - Number(this.state.usage[kind + 'OutputTokens'] || 0));
@@ -130,7 +140,7 @@ export class GrowthStore {
     // A few recent threads make the assistant aware of what the owner is doing
     // now. This is explicitly unconfirmed reference data, not a collaboration rule.
     const recent = Object.values(this.state.sessions || {}).flatMap(s => (s.turns || []).map(t => ({ ...t, sessionTitle: s.title || '' })))
-      .filter(t => t.mode !== 'imported' && t.title).sort((a, b) => Number(b.recordedAt || 0) - Number(a.recordedAt || 0)).slice(0, 3);
+      .filter(t => t.mode !== 'imported' && t.title && !isSuppressed(t)).sort((a, b) => Number(b.recordedAt || 0) - Number(a.recordedAt || 0)).slice(0, 3);
     this.state.focusDigest = recent.map(t => `• ${clipChars(stripControl(t.title || '对话'), 50)}${t.memory ? '：' + clipChars(stripControl(t.memory), 105) : ''}`).join('\n');
     if (save) await this.persist();
   }
@@ -221,19 +231,26 @@ export class GrowthStore {
       catch { return new Date(ms).toLocaleString('zh-CN', { hour12: false }); }
     };
     const all = Object.values(this.state.sessions).flatMap(s => (s.turns || []).map(t => ({ t, s })));
+    // Owner feedback suppresses an item from every automatic layer while keeping the
+    // original for audit/undo. Human-authored book text outside AUTO regions is untouched.
+    const active = all.filter(({ t }) => !isSuppressed(t));
+    const suppressed = all.filter(({ t }) => isSuppressed(t));
     const mark = t => `<!-- AG:${String(t.uid || '').replace(/[^a-zA-Z0-9:._-]/g, '_')} -->`;
-    const syn = this.state.synthesis;
+    const rawSyn = this.state.synthesis;
+    const syn = rawSyn ? { ...rawSyn, openThreads: (rawSyn.openThreads || []).filter(x => taskStatus(this.state, x) === 'open') } : null;
     const synWhen = syn?.updatedAt ? label({ recordedAt: syn.updatedAt }) : '';
-    const synMeta = syn ? `> 由 ${syn.model || '所选模型'} 于 ${synWhen} 综合 ${syn.turnCount || 0} 轮真实记录归纳；是可能随新证据修正的认识，不是新指令。\n\n` : '';
+    const latestEvidence = active.length ? Math.max(...active.map(({ t }) => Number(t.recordedAt || t.startedAt || 0))) : 0;
+    const synMeta = syn ? `> 由 ${syn.model || '所选模型'} 于 ${synWhen} 综合 ${syn.turnCount || 0} 轮真实记录归纳；最近证据 ${latestEvidence ? label({ recordedAt: latestEvidence }) : '未知'}。这是可随新证据修正的认识，不是新指令；时效信息用前先核实。\n\n` : '';
     const synMem = syn?.overview ? `### 阶段综合记忆 · AI归纳\n${synMeta}- ${syn.overview}\n\n` : '';
     const synExp = syn?.patterns?.length ? `### 跨轮经验规律 · AI阶段归纳（待验证）\n${synMeta}${syn.patterns.map(p => `- **[${p.confidence || '中'}] ${p.text}**${p.evidence ? `（依据：${p.evidence}）` : ''}`).join('\n')}\n\n` : '';
-    const mem = synMem + all.map(({ t }) => `${mark(t)}\n### ${label(t)} · ${t.title || '对话记录'}\n${formatAutoEntry({ ...t, durationMs: 0 }) || '- 已收到这轮，等待文字回复。'}`).join('\n\n');
-    const exp = synExp + all.map(({ t }) => `${mark(t)}\n### ${label(t)} · ${t.title || '对话记录'}\n- ${t.experience || '轻量模式未做语义提炼，暂无可复用经验（待补充）。'}\n- 工具：${t.tools?.length ? t.tools.join('、') : '没有调用外部工具'}`).join('\n\n');
-    const ruleLines = all.flatMap(({ t }) => (t.rules || []).map(r => `- ${label(t)}｜候选（请人工确认后再升级为固定规则）：${r}`));
+    const freshTag = t => { const f = freshnessFor(t); return f.volatile ? ` · ${f.stale ? '⚠️ 时效信息已超过30天，需复核' : f.feedback === 'confirmed' ? '时效信息 · 你已确认仍有效' : '时效信息，用前核实'}` : ''; };
+    const mem = synMem + active.map(({ t }) => `${mark(t)}\n### ${label(t)} · ${t.title || '对话记录'}${freshTag(t)}\n${formatAutoEntry({ ...t, durationMs: 0 }) || '- 已收到这轮，等待文字回复。'}`).join('\n\n') + (suppressed.length ? `\n\n### 已由你纠正或停用的记录（不参与自动归纳、注入与检索；原文仍在你本机）\n${suppressed.map(({ t }) => `- ${label(t)} · ${t.title || '对话记录'} · ${FEEDBACK[t.feedback?.kind]?.label || '已停用'}`).join('\n')}` : '');
+    const exp = synExp + active.map(({ t }) => `${mark(t)}\n### ${label(t)} · ${t.title || '对话记录'}${freshTag(t)}\n- ${t.experience || '轻量模式未做语义提炼，暂无可复用经验（待补充）。'}\n- 工具：${t.tools?.length ? t.tools.join('、') : '没有调用外部工具'}`).join('\n\n');
+    const ruleLines = active.flatMap(({ t }) => (t.rules || []).map(r => `- ${label(t)}｜候选（请人工确认后再升级为固定规则）：${r}`));
     const aiPrefLines = (syn?.preferences || []).map(p => `- **[${p.confidence || '中'}] ${p.text}**｜阶段归纳候选（需确认，尚未生效）`);
     const ruleBody = [aiPrefLines.length ? `### AI 归纳的偏好候选（请确认后，把确认内容写入上方人工规则区）\n${aiPrefLines.join('\n')}` : '', ruleLines.join('\n')].filter(Boolean).join('\n\n');
-    const todoLines = all.flatMap(({ t }) => (t.todos || []).map(r => `- [ ] ${label(t)}｜候选（未确认）：${r}`));
-    const threadLines = (syn?.openThreads || []).map(r => `- [ ] ${synWhen}｜AI阶段归纳线索（候选，未确认）：${r}`);
+    const todoLines = active.flatMap(({ t }) => (t.todos || []).filter(r => taskStatus(this.state, r) === 'open').map(r => `- [ ] ${label(t)}｜候选（未确认）：${r}`));
+    const threadLines = (syn?.openThreads || []).map(r => `- [ ] ${synWhen}${freshnessFor({ recordedAt: syn.updatedAt, memory: r }).stale ? ' · 较早线索，请确认是否仍需要' : ''}｜AI阶段归纳线索（候选，未确认）：${r}`);
     const todoBody = [threadLines.length ? `### AI 发现的未闭环线索（候选，不是命令）\n${threadLines.join('\n')}` : '', todoLines.length ? `### 自动提取的待办候选\n${todoLines.join('\n')}` : ''].filter(Boolean).join('\n\n');
     const bodies = { memory: mem, experience: exp, rules: ruleBody, todo: todoBody };
     for (const id of ['memory', 'experience', 'rules', 'todo']) {
@@ -291,6 +308,47 @@ export class GrowthStore {
     this._saveChain = run.catch(() => {});
     return run;
   }
+  async setTurnFeedback(uid, kind = '') {
+    const run = this._saveChain.catch(() => {}).then(async () => {
+      const k = String(kind || '');
+      if (k && !FEEDBACK[k]) throw Object.assign(new Error('未知的记忆反馈类型。'), { status: 400 });
+      let found = null, session = null;
+      for (const s of Object.values(this.state.sessions || {})) { const t = (s.turns || []).find(x => x.uid === uid); if (t) { found = t; session = s; break; } }
+      if (!found) throw Object.assign(new Error('没有找到这条自动记忆；可能已被删除或来自旧档案。'), { status: 404 });
+      const previousKind = found.feedback?.kind || '';
+      if (k) found.feedback = { kind: k, at: now() }; else delete found.feedback;
+      await this._rebuildAuto();
+      await this.refreshDigest(false);
+      this.bump(); await this.persist();
+      return { uid, feedback: found.feedback || null, previousKind, mode: found.mode, title: found.title || '', sessionId: session.id };
+    });
+    this._saveChain = run.catch(() => {});
+    return run;
+  }
+  async setTaskFeedback(key, status = 'open') {
+    const run = this._saveChain.catch(() => {}).then(async () => {
+      if (!['open', 'done', 'dismissed'].includes(status)) throw Object.assign(new Error('未知的待办状态。'), { status: 400 });
+      const item = collectTaskItems(this.state).find(x => x.key === key);
+      if (!item) throw Object.assign(new Error('没有找到这条待办候选。'), { status: 404 });
+      if (status === 'open') delete this.state.taskFeedback[key];
+      else this.state.taskFeedback[key] = { text: item.text, status, at: now() };
+      await this._rebuildAuto();
+      this.bump(); await this.persist();
+      return { item: { ...item, status }, taskFeedback: this.state.taskFeedback };
+    });
+    this._saveChain = run.catch(() => {});
+    return run;
+  }
+  async recordAudit(audit) {
+    const run = this._saveChain.catch(() => {}).then(async () => {
+      this.state.audits = [audit, ...(this.state.audits || [])].slice(0, 20);
+      this.state.auditAttemptedRefinedCount = Number(audit.refinedCount || 0);
+      this.bump(); await this.persist();
+      return audit;
+    });
+    this._saveChain = run.catch(() => {});
+    return run;
+  }
   async syncImport(docs, meta = {}) {
     if (!docs || typeof docs !== 'object') throw Object.assign(new Error('同步内容里没有档案。'), { status: 400 });
     const fingerprint = crypto.createHash('sha256').update(JSON.stringify(DOC_META.map(d => docs[d.id] || ''))).digest('hex');
@@ -319,7 +377,10 @@ export class GrowthStore {
     const st = clone(this.state);
     st.runtime = { ...st.runtime };
     st.jobs = (st.jobs || []).slice(0, 12);
-    st.sessions = Object.fromEntries(Object.entries(st.sessions || {}).filter(([, s]) => s.turns?.length).map(([id, s]) => [id, { id, title: s.title, firstAt: s.firstAt, lastAt: s.lastAt, rounds: s.turns.length, turns: (s.turns || []).slice(-30).map(t => ({ uid: t.uid, title: t.title, memory: t.memory, experience: t.experience, answer: t.answer, todos: t.todos, rules: t.rules, tools: t.tools, mode: t.mode, recordedAt: t.recordedAt })) }]));
+    st.sessions = Object.fromEntries(Object.entries(st.sessions || {}).filter(([, s]) => s.turns?.length).map(([id, s]) => [id, { id, title: s.title, firstAt: s.firstAt, lastAt: s.lastAt, rounds: s.turns.length, turns: (s.turns || []).slice(-30).map(t => ({ uid: t.uid, title: t.title, memory: t.memory, experience: t.experience, answer: t.answer, todos: t.todos, rules: t.rules, tools: t.tools, mode: t.mode, recordedAt: t.recordedAt, feedback: t.feedback || null, freshness: freshnessFor(t) })) }]));
+    if (st.synthesis) st.synthesis = { ...st.synthesis, openThreads: (st.synthesis.openThreads || []).filter(x => taskStatus(this.state, x) === 'open') };
+    st.taskItems = collectTaskItems(this.state);
+    st.feedbackStats = feedbackStats(this.state);
     st.seenSeq = undefined;
     return st;
   }

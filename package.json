@@ -1,7 +1,7 @@
 {
   "name": "dsh-ai-growth",
-  "version": "0.3.1",
-  "description": "会成长的 AI：本地四册档案；逐轮 AI 语义精炼、每四轮阶段整合、证据可追溯并按需召回的第二大脑，带透明用量与一键总开关。",
+  "version": "0.4.0",
+  "description": "会成长的 AI：本地第二大脑；逐轮 AI 精炼、定期阶段整合、同模型质量抽检、可纠正记忆、隐私预检与本地混合检索，带透明用量与一键总开关。",
   "license": "MIT",
   "author": "chunnim1",
   "repository": {
@@ -12,7 +12,14 @@
   "bugs": {
     "url": "https://github.com/chunnim1/dsh-ai-growth/issues"
   },
-  "keywords": ["deepseek-harness", "dsh-plugin", "memory", "markdown", "workflow"],
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "memory",
+    "second-brain",
+    "markdown",
+    "workflow"
+  ],
   "main": "./index.v6.mjs",
   "type": "module",
   "scripts": {
@@ -44,7 +51,9 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   }
 }

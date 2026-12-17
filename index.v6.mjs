@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 // A new versioned entry is intentional: DSH keeps ESM modules cached across
 // in-process host reloads. v0.3 adds evidence-weighted AI synthesis + recall.
-import { GrowthService } from './host/service.mjs?v=20261218b';
+import { GrowthService } from './host/service.mjs?v=20261218v4final2';
 
 export const name = 'dsh-ai-growth';
 export const ROUTE = '/api/dsh-ai-growth';

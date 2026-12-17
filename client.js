@@ -35,6 +35,14 @@ window.__ModuleLoader__.load({
       { id: 'sync', no: '05', label: '同步经验', hint: '把其他 Agent 接进来' },
     ]
     const DOC_IDS = ['rules', 'memory', 'experience', 'todo']
+    const FEEDBACK_OPTIONS = [
+      { kind: 'confirmed', label: '仍有效', help: '我已核实，从现在起重新计算时效；仍可被未来证据更新' },
+      { kind: 'wrong', label: '记错了', help: '这条事实不准确；不再用于检索、画像和自动归纳（原文仅留作本地审计）' },
+      { kind: 'outdated', label: '已过时', help: '以前成立，现在变了；不再当作现状' },
+      { kind: 'forbidden', label: '以后别用', help: '不要主动提起或用于自动归纳；原文保留在本机供审计' },
+    ]
+    const FEEDBACK_LABEL = Object.fromEntries(FEEDBACK_OPTIONS.map(x => [x.kind, x.label]))
+    const TASK_LABEL = { open: '待办', done: '已完成', dismissed: '不做了' }
     const fmtTime = (t) => t ? new Date(t).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'
     const fmtClock = (t) => t ? new Date(t).toLocaleTimeString('zh-CN', { hour12: false }) : '—'
     const fmtCount = (n) => Number(n || 0).toLocaleString('zh-CN')
@@ -128,9 +136,27 @@ window.__ModuleLoader__.load({
     function Toggle({ checked, onChange, label, disabled }) {
       return h('button', { type: 'button', role: 'switch', 'aria-checked': checked ? 'true' : 'false', 'aria-label': label, disabled, className: 'ag-toggle ' + (checked ? 'is-on' : ''), onClick: () => onChange(!checked) }, h('span', { className: 'ag-toggle-knob' }))
     }
-    function MdPanel({ id, meta, content, dirty, loading, editing, error, saving, onEdit, onCancel, onChange, onSave, onReload, onDownload, autoLedger, onCopyLedger, toast, onClearToast }) {
+    function MdPanel({ id, meta, content, dirty, loading, editing, error, saving, onEdit, onCancel, onChange, onSave, onReload, onDownload, autoLedger, onCopyLedger, taskItems, feedbackStats, onFeedback, onTaskStatus }) {
       const canSave = dirty && !saving
       const lines = content ? content.split('\n').length : 0
+      const [acting, setActing] = useState('')
+      const [showAll, setShowAll] = useState(false)
+      useEffect(() => { setShowAll(false); setActing('') }, [id])
+      const allTurns = autoLedger ? autoLedger.turns.slice().reverse() : []
+      const shownTurns = showAll ? allTurns : allTurns.slice(0, 8)
+      const tasks = Array.isArray(taskItems) ? taskItems : []
+      const shownTasks = showAll ? tasks : tasks.slice(0, 6)
+      const openTasks = tasks.filter(t => t.status === 'open').length
+      const sendFeedback = async (t, kind) => {
+        if (acting || !onFeedback || !t.uid) return
+        setActing(t.uid)
+        try { await onFeedback(t.uid, t.feedback && t.feedback.kind === kind ? '' : kind) } finally { setActing('') }
+      }
+      const setTask = async (t, status) => {
+        if (acting || !onTaskStatus) return
+        setActing(t.key)
+        try { await onTaskStatus(t.key, status) } finally { setActing('') }
+      }
       return h('section', { className: 'ag-panel', 'aria-label': meta ? meta.title : '档案' },
         h('div', { className: 'ag-panel-head' },
           h('div', { className: 'ag-panel-title-wrap' },
@@ -154,16 +180,35 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ag-sep' }), h('span', null, lines + ' 行'),
           h('span', { className: 'ag-grow' }),
           h('span', { className: 'ag-lockline' }, h(Icon.lock, 13), '仅存本机 · 每次写入先备份')),
+        id === 'todo' && tasks.length ? h('div', { className: 'ag-taskbox' },
+          h('div', { className: 'ag-taskbox-head' }, h('div', null, h('strong', null, '待办状态 · 你说了才算'), h('span', null, openTasks + ' 条未闭环 / 共 ' + tasks.length + ' 条候选')), h('span', { className: 'ag-mini-chip teal' }, '完成与不做会回传给下次阶段整合')),
+          h('div', { className: 'ag-taskbox-list' }, shownTasks.map(t => h('div', { className: 'ag-task-row ' + t.status, key: t.key },
+            h('span', { className: 'ag-task-status ' + t.status }, TASK_LABEL[t.status] || t.status),
+            h('div', { className: 'ag-task-copy' }, h('span', { className: 'ag-task-text' }, t.text), h('small', null, (t.source === 'synthesis' ? '阶段归纳线索' : t.source === 'feedback' ? '你标记过' : '单轮提炼候选') + (t.when ? ' · ' + fmtTime(t.when) : ''))),
+            h('div', { className: 'ag-task-actions' },
+              t.status === 'open' ? h(React.Fragment, null,
+                h('button', { type: 'button', className: 'ag-fb-btn active confirmed', disabled: acting === t.key, onClick: () => setTask(t, 'done'), title: '我确认这件事已做完' }, '完成'),
+                h('button', { type: 'button', className: 'ag-fb-btn', disabled: acting === t.key, onClick: () => setTask(t, 'dismissed'), title: '我决定不做了，不再列为未闭环事项' }, '不做'))
+                : h('button', { type: 'button', className: 'ag-fb-btn', disabled: acting === t.key, onClick: () => setTask(t, 'open'), title: '恢复为未闭环待办' }, '恢复待办'))))),
+          tasks.length > 6 ? h('button', { type: 'button', className: 'ag-linkbtn ag-morebtn', onClick: () => setShowAll(!showAll) }, showAll ? '收起，只看前 6 条' : '展开全部 ' + tasks.length + ' 条候选') : null,
+          h('p', { className: 'ag-taskbox-note' }, h(Icon.info, 13), '这里的状态只代表你的确认，不会把 AI 的建议升级成命令；标记完成后，该候选会从待办和下次阶段归纳的未闭环线索中移除。')
+        ) : null,
         autoLedger ? h('div', { className: 'ag-ledger' },
-          h('div', { className: 'ag-ledger-head' }, h('div', { className: 'ag-ledger-title' }, h(Icon.spark, 16), '插件自动沉淀明细'), h('span', { className: 'ag-ledger-count' }, autoLedger.rounds + ' 轮 · ' + autoLedger.sessions + ' 个会话'), h('button', { type: 'button', className: 'ag-linkbtn', onClick: onCopyLedger }, h(Icon.copy, 13), '复制明细')),
-          autoLedger.turns.length ? h('div', { className: 'ag-ledger-list' }, autoLedger.turns.slice().reverse().slice(0, 8).map((t, i) => h('div', { className: 'ag-ledger-item', key: t.uid || i },
-            h('div', { className: 'ag-ledger-meta' }, h('span', { className: 'ag-ledger-when' }, fmtTime(t.recordedAt)), h('span', { className: 'ag-mode-badge ' + (t.mode === 'refined' ? 'refined' : '') }, t.mode === 'refined' ? 'AI 精炼' : '轻量 · 0 token')),
+          h('div', { className: 'ag-ledger-head' }, h('div', { className: 'ag-ledger-title' }, h(Icon.spark, 16), '插件自动沉淀明细'), h('span', { className: 'ag-ledger-count' }, autoLedger.rounds + ' 轮 · ' + autoLedger.sessions + ' 个会话'), feedbackStats && (feedbackStats.confirmed + feedbackStats.wrong + feedbackStats.outdated + feedbackStats.forbidden > 0) ? h('span', { className: 'ag-feedback-summary' }, '你的纠正：有效 ' + (feedbackStats.confirmed || 0) + ' · 记错 ' + (feedbackStats.wrong || 0) + ' · 过时 ' + (feedbackStats.outdated || 0) + ' · 别用 ' + (feedbackStats.forbidden || 0)) : null, h('div', { className: 'ag-ledger-actions' }, allTurns.length > 8 ? h('button', { type: 'button', className: 'ag-linkbtn', onClick: () => setShowAll(!showAll) }, showAll ? '收起' : '展开全部 ' + allTurns.length + ' 轮') : null, h('button', { type: 'button', className: 'ag-linkbtn', onClick: onCopyLedger }, h(Icon.copy, 13), '复制明细'))),
+          autoLedger.turns.length ? h('div', { className: 'ag-ledger-list ' + (showAll ? 'is-expanded' : '') }, shownTurns.map((t, i) => {
+            const fb = t.feedback && t.feedback.kind
+            const fresh = t.freshness || {}
+            const showFresh = Boolean(fresh.volatile || fresh.stale || fb)
+            return h('div', { className: 'ag-ledger-item ' + (fb && ['wrong', 'outdated', 'forbidden'].includes(fb) ? 'is-suppressed' : ''), key: t.uid || i },
+            h('div', { className: 'ag-ledger-meta' }, h('span', { className: 'ag-ledger-when' }, fmtTime(t.recordedAt)), h('span', { className: 'ag-mode-badge ' + (t.mode === 'refined' ? 'refined' : '') }, t.mode === 'refined' ? 'AI 精炼' : t.mode === 'heuristic' ? '轻量 · 0 token' : '记录')),
             h('div', { className: 'ag-ledger-item-title' }, t.title || '对话片段'),
             h('div', { className: 'ag-ledger-text' }, (id === 'memory' ? t.memory : t.experience) || t.memory || '暂无内容'),
+            showFresh ? h('div', { className: 'ag-ledger-fresh ' + (fresh.stale ? 'stale ' : '') + (fb ? 'fb-' + fb : '') }, (fb === 'confirmed' ? '✓ ' : fresh.stale || (fb && fb !== 'confirmed') ? '⚠ ' : '◷ ') + (fb ? (fb === 'confirmed' ? fresh.label : '你标记：' + (FEEDBACK_LABEL[fb] || fb) + (fresh.stale ? ' · 时效已超期' : '')) : fresh.label)) : null,
             t.todos && t.todos.length ? h('div', { className: 'ag-ledger-chiprow' }, t.todos.map((x, j) => h('span', { className: 'ag-mini-chip amber', key: j }, '待办候选：' + x))) : null,
-            t.rules && t.rules.length ? h('div', { className: 'ag-ledger-chiprow' }, t.rules.map((x, j) => h('span', { className: 'ag-mini-chip teal', key: j }, '偏好候选：' + x))) : null
-          ))) : h('div', { className: 'ag-ledger-empty' }, h(Icon.clock, 15), '还没有自动记录。打开上方大开关，下一轮结束后约 10 秒，这里会多一条当时的记忆。'))
-        : null,
+            t.rules && t.rules.length ? h('div', { className: 'ag-ledger-chiprow' }, t.rules.map((x, j) => h('span', { className: 'ag-mini-chip teal', key: j }, '偏好候选：' + x))) : null,
+            t.uid ? h('div', { className: 'ag-feedback-row', role: 'group', 'aria-label': '纠正这条记忆' }, FEEDBACK_OPTIONS.map(o => h('button', { type: 'button', key: o.kind, disabled: Boolean(acting), 'aria-pressed': fb === o.kind ? 'true' : 'false', title: o.help, className: 'ag-fb-btn ag-fb-' + o.kind + (fb === o.kind ? ' active' : ''), onClick: () => sendFeedback(t, o.kind) }, o.label))) : null
+          )})) : h('div', { className: 'ag-ledger-empty' }, h(Icon.clock, 15), '还没有自动记录。打开上方大开关，下一轮结束后约 10 秒，这里会多一条当时的记忆。'),
+          allTurns.length ? h('p', { className: 'ag-feedback-note' }, h(Icon.info, 13), '点一下纠正：仍有效重新计时，记错 / 过时 / 别用会从 AI 的检索与自动归纳里排除（原始记录留在本机备份；再点一次可撤销）。AI 精炼靠语义理解，不是绝对正确。') : null) : null,
         error ? h('div', { className: 'ag-alert', role: 'alert' }, h(Icon.info, 16), h('span', null, error), dirty && meta ? h('button', { type: 'button', className: 'ag-alert-btn', onClick: onReload }, '放弃修改并重新载入') : null) : null,
         loading ? h('div', { className: 'ag-skeleton' }, [0, 1, 2, 3, 4, 5].map(i => h('span', { key: i, style: { width: [78, 96, 62, 88, 54, 70][i] + '%' } }))) :
           (editing ? h('div', { className: 'ag-editor-wrap' },
@@ -250,9 +295,13 @@ window.__ModuleLoader__.load({
       const [localMsg, setLocalMsg] = useState('')
       const [delayDraft, setDelayDraft] = useState(String(status.settings.delaySeconds || 10))
       const [everyDraft, setEveryDraft] = useState(String(status.settings.synthesisEvery || 4))
+      const [auditDraft, setAuditDraft] = useState(String(status.settings.auditEvery || 10))
       const latest = status.jobs && status.jobs[0]
       const usage = status.usage || {}
       const insights = status.synthesis || null
+      const latestAudit = status.audits && status.audits[0]
+      const auditChecks = latestAudit && Array.isArray(latestAudit.checks) ? latestAudit.checks.filter(c => c.verdict === 'review') : []
+      const auditTokens = Number(usage.auditTokens || 0)
       const loadModels = useCallback(async () => {
         setModelsLoading(true); setModelsErr('')
         try { const v = await api('models'); setModels(v.models || []) } catch (e) { setModelsErr(e.message) } finally { setModelsLoading(false) }
@@ -260,6 +309,7 @@ window.__ModuleLoader__.load({
       useEffect(() => { if (open) loadModels() }, [open, loadModels])
       useEffect(() => { setDelayDraft(String(status.settings.delaySeconds || 10)) }, [status.settings.delaySeconds])
       useEffect(() => { setEveryDraft(String(status.settings.synthesisEvery || 4)) }, [status.settings.synthesisEvery])
+      useEffect(() => { setAuditDraft(String(status.settings.auditEvery || 10)) }, [status.settings.auditEvery])
       const update = async (patch, label) => {
         setBusy(label || 'settings'); setLocalErr(''); setLocalMsg('')
         try { await api('updateSettings', { settings: patch }); await onRefresh() } catch (e) { setLocalErr(e.message) } finally { setBusy('') }
@@ -267,6 +317,10 @@ window.__ModuleLoader__.load({
       const synthesize = async () => {
         setBusy('synth'); setLocalErr(''); setLocalMsg('')
         try { const r = await api('synthesizeNow'); await onRefresh(); setLocalMsg(r.note || '阶段整合完成，已写入阶段记忆与待审偏好。') } catch (e) { setLocalErr(e.message) } finally { setBusy('') }
+      }
+      const auditNow = async () => {
+        setBusy('audit'); setLocalErr(''); setLocalMsg('')
+        try { const r = await api('auditNow'); await onRefresh(); setLocalMsg(r.note || '本次质量抽检已完成。') } catch (e) { setLocalErr(e.message) } finally { setBusy('') }
       }
       const retry = async () => {
         if (!latest || !latest.sessionId) return
@@ -286,6 +340,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ag-settings-chevron' }, open ? '收起' : '展开设置')),
         open ? h('div', { className: 'ag-settings-body' },
           localErr ? h('div', { className: 'ag-alert' }, h(Icon.info, 16), h('span', null, localErr)) : null,
+          localMsg ? h('div', { className: 'ag-local-msg', role: 'status' }, h(Icon.check, 15), h('span', null, localMsg)) : null,
           h('div', { className: 'ag-setting-row' },
             h('div', { className: 'ag-setting-copy' }, h('strong', null, '把规则与最近关注注入给 AI'), h('p', null, '开启时，每轮把已确认的「对话规则」摘要和最近几轮的关注点带入提示词，新会话也能更快懂你。规则约 ', h('strong', null, fmtCount((status.rulesDigest || '').length) + ' 字符'), '，最近关注约 ', h('strong', null, fmtCount((status.focusDigest || '').length) + ' 字符'), '；实际 token 随模型分词而变。AI 自己归纳的偏好不会混进已确认规则。')),
             h(Toggle, { checked: status.settings.autoInject, onChange: v => update({ autoInject: v }, 'inject'), label: '把对话规则注入给 AI' })),
@@ -307,6 +362,25 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ag-delay' }, h('input', { type: 'number', min: 2, max: 20, step: 1, value: everyDraft, 'aria-label': '阶段整合间隔轮数', onChange: e => setEveryDraft(e.target.value) }), h('span', null, '轮'), h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', disabled: busy === 'every' || String(status.settings.synthesisEvery || 4) === String(everyDraft) || !Number.isFinite(Number(everyDraft)) || Number(everyDraft) < 2 || Number(everyDraft) > 20, onClick: () => update({ synthesisEvery: Number(everyDraft) }, 'every') }, '应用'))) : null,
           h('div', { className: 'ag-setting-divider' }),
           h('div', { className: 'ag-setting-row' },
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, '质量抽检 · 用同一模型核对原文'), h('p', null, '默认每 ' + (status.settings.auditEvery || 10) + ' 轮 AI 精炼后，从最近 30 条里取至多 3 条，把原始问答节选与生成的记忆再次交给同一模型，检查错记、漏掉关键否定/数字、把建议说成事实。只记录“通过 / 需复核”，不会自动修改或删除记忆；这是同一模型自检，只代表小样本提醒，不是准确率保证，更不等同于人工审核。')),
+            h(Toggle, { checked: status.settings.autoAudit !== false, onChange: v => update({ autoAudit: v }, 'audit-toggle'), disabled: busy === 'audit-toggle', label: '自动质量抽检' })),
+          status.settings.autoRefine ? h('div', { className: 'ag-setting-row ag-subrow ag-audit-row' },
+            h('div', { className: 'ag-setting-copy' },
+              h('strong', null, '抽检节奏与人工触发'),
+              h('p', null, latestAudit ? '上次抽检于 ' + fmtTime(latestAudit.createdAt) + '：抽查 ' + fmtCount(latestAudit.sampleSize) + ' 条，通过 ' + fmtCount(latestAudit.passed) + ' 条，' + fmtCount(latestAudit.flagged) + ' 条需复核（约 ' + fmtCount(latestAudit.tokens || 0) + ' token）。' : '还没有抽检记录。完成 AI 精炼后，点右侧按钮可随时检查一次。'),
+              auditChecks.length ? h('details', { className: 'ag-audit-details' }, h('summary', null, '查看 ' + auditChecks.length + ' 条需复核的提示'), auditChecks.map((c, i) => h('div', { className: 'ag-audit-item', key: i }, h('strong', null, c.title || '一条记忆'), h('span', null, (c.issues || []).join('；') || '请对照原文复核。')))) : null,
+              latestAudit && !auditChecks.length ? h('p', { className: 'ag-audit-ok' }, '本次样本没有标出需复核项；仍不代表全部记忆都正确。') : null
+            ),
+            h('div', { className: 'ag-delay' },
+              h('input', { type: 'number', min: 3, max: 50, step: 1, value: auditDraft, 'aria-label': '每几轮 AI 精炼抽检一次', onChange: e => setAuditDraft(e.target.value) }),
+              h('span', null, '轮'), h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', disabled: busy === 'audit-every' || String(status.settings.auditEvery || 10) === String(auditDraft) || !Number.isFinite(Number(auditDraft)) || Number(auditDraft) < 3 || Number(auditDraft) > 50, onClick: () => update({ auditEvery: Number(auditDraft) }, 'audit-every') }, '应用'),
+              h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', disabled: busy === 'audit' || !status.enabled || !status.settings.autoRefine || !(usage.refineCalls > 0), title: '用当前选择的大脑模型抽检至多 3 条精炼记忆；会消耗一次云 token', onClick: auditNow }, h(Icon.spark, 14), busy === 'audit' ? '抽检中…' : '立即抽检'))) : null,
+          h('div', { className: 'ag-setting-divider' }),
+          h('div', { className: 'ag-setting-row' },
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, '隐私保护预检 · 敏感内容不自动上云'), h('p', null, '默认开启。待精炼的提问/回答、待整合证据、抽检样本只要命中“正式公文、真实名单、健康/病历”等敏感主题，或发现密钥、邮箱、手机号等，就暂停对应的云请求，只在本机轻量留档或保留已有记忆；你可在需要时手动关闭。它是关键词预检，不是完整脱敏、保密审查或准确率保证；正文里的隐私细节仍可能漏过，请勿把不宜外发的原文交给云模型。')),
+            h(Toggle, { checked: status.settings.sensitiveGuard !== false, onChange: v => update({ sensitiveGuard: v }, 'guard'), disabled: busy === 'guard', label: '敏感内容自动暂停云整理' })),
+          h('div', { className: 'ag-setting-divider' }),
+          h('div', { className: 'ag-setting-row' },
             h('div', { className: 'ag-setting-copy' }, h('strong', null, '每轮结束后等待多少秒再整理'), h('p', null, '默认 10 秒。多给几秒能让最后的回复或工具结果落盘；同一对话又发来新消息时，会从这一轮结束重新计时。可填 3–120 秒。')),
             h('div', { className: 'ag-delay' }, h('input', { type: 'number', min: 3, max: 120, step: 1, value: delayDraft, 'aria-label': '自动整理延迟秒数', onChange: e => setDelayDraft(e.target.value) }), h('span', null, '秒'), h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', disabled: busy === 'delay' || String(status.settings.delaySeconds) === String(delayDraft) || !Number.isFinite(Number(delayDraft)) || Number(delayDraft) < 3 || Number(delayDraft) > 120, onClick: () => update({ delaySeconds: Number(delayDraft) }, 'delay') }, '应用'))),
           h('div', { className: 'ag-setting-divider' }),
@@ -317,8 +391,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ag-setting-row' },
             h('div', { className: 'ag-setting-copy' }, h('strong', null, '最近一次自动整理'), h('p', null, latest ? [latest.status === 'done' ? '已完成' : latest.status === 'scheduled' ? '等待中（约 ' + Math.max(0, Math.ceil(((latest.dueAt || 0) - Date.now()) / 1000)) + ' 秒后）' : latest.status === 'running' ? '正在整理' : latest.status === 'failed' ? '失败' : latest.status === 'cancelled' ? '已取消' : latest.status === 'skipped' ? '已跳过' : latest.status, latest.status === 'done' ? ' · ' + (latest.turns || 0) + ' 轮 · ' + (latest.mode === 'refined' ? 'AI 精炼' : '轻量 · 0 token') : '', latest.error ? ' · ' + latest.error : '', latest.task && latest.status === 'failed' ? ' · ' + latest.task : ''].filter(Boolean).join('') : '开启大开关并完成一轮对话后，这里会显示结果。')),
             status.enabled && latest && (latest.status === 'failed' || latest.status === 'interrupted' || latest.status === 'cancelled') && latest.sessionId ? h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', disabled: busy === 'retry', onClick: retry }, h(Icon.refresh, 14), busy === 'retry' ? '重试中…' : '重试上次整理') : null),
-          h('div', { className: 'ag-usage-line' }, h(Icon.info, 14), h('span', null, '模型实际报告的用量：AI 精炼 ' + fmtCount(usage.refineCalls || 0) + ' 次，合计 ' + fmtCount(usage.refineTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.refineInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.refineCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.refineOutputTokens || 0) + '）；阶段整合 ' + fmtCount(usage.synthesisCalls || 0) + ' 次，合计 ' + fmtCount(usage.synthesisTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.synthesisInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.synthesisCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.synthesisOutputTokens || 0) + '）。失败重试：精炼 ' + fmtCount(usage.refineFailed || 0) + ' 次，阶段 ' + fmtCount(usage.synthesisFailed || 0) + ' 次。合计来自模型报告的 totalTokens；缓存命中通常比未缓存输入便宜。这里只统计本插件主动调用，不等于整日账单。')),
-          h('div', { className: 'ag-settings-foot' }, h(Icon.lock, 14), h('span', null, '档案只保存在这台电脑：', h('code', null, status.docsDir || '本地数据目录'), '；旧版放在同级的 backups 文件夹。开启 AI 精炼后，会把本轮对话节选（通常为提问与最终回答各至多约 1600 字的压缩节选）与已确认规则交给所选模型；阶段整合再发送最近至多 16 轮精炼记忆、已确认规则和旧阶段摘要，不发送整本三册。发送前会遮蔽常见密钥、邮箱、手机号等，但不是完整敏感信息保险；正式公文、真实名单、隐私内容请先关云精炼或手动脱敏。'))
+          h('div', { className: 'ag-usage-line' }, h(Icon.info, 14), h('span', null, '模型实际报告的用量：AI 精炼 ' + fmtCount(usage.refineCalls || 0) + ' 次，合计 ' + fmtCount(usage.refineTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.refineInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.refineCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.refineOutputTokens || 0) + '）；阶段整合 ' + fmtCount(usage.synthesisCalls || 0) + ' 次，合计 ' + fmtCount(usage.synthesisTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.synthesisInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.synthesisCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.synthesisOutputTokens || 0) + '）；质量抽检 ' + fmtCount(usage.auditCalls || 0) + ' 次，合计 ' + fmtCount(auditTokens) + ' token（未缓存输入 ' + fmtCount(usage.auditInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.auditCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.auditOutputTokens || 0) + '）。失败重试：精炼 ' + fmtCount(usage.refineFailed || 0) + ' 次，阶段 ' + fmtCount(usage.synthesisFailed || 0) + ' 次，抽检 ' + fmtCount(usage.auditFailed || 0) + ' 次；隐私预检暂停上云：精炼 ' + fmtCount(usage.refinePrivacyPaused || 0) + ' 次，阶段 ' + fmtCount(usage.synthesisPrivacyPaused || 0) + ' 次，抽检 ' + fmtCount(usage.auditPrivacyPaused || 0) + ' 次。合计来自模型报告的 totalTokens；缓存命中通常比未缓存输入便宜。这里只统计本插件主动调用，不等于整日账单。')),
+          h('div', { className: 'ag-settings-foot' }, h(Icon.lock, 14), h('span', null, '四册与备份只保存在这台电脑：', h('code', null, status.docsDir || '本地数据目录'), '；旧版放在同级的 backups 文件夹。开启云精炼后，单轮节选（通常为提问与最终回答各至多约 1600 字的压缩节选）与已确认规则会发给所选模型；阶段整合发送最近至多 16 轮精炼记忆、旧阶段摘要与反馈状态；抽检发送至多 3 条原始问答节选和对应归纳，不发送整本三册。默认的隐私预检会暂停命中敏感主题的请求，常见密钥、邮箱、手机号会被遮蔽；但关键词与正则不是完整保险，仍不宜把正式公文、真实名单、病历或凭据原文交给云模型，必要时请关闭总开关或云精炼。'))
         ) : null
       )
     }
@@ -398,6 +472,24 @@ window.__ModuleLoader__.load({
         const text = list.map(t => (tab === 'memory' ? t.memory : t.experience)).filter(Boolean).join('\n')
         const ok = await copyText(text); showToast(ok ? '自动沉淀明细已复制' : '复制没有成功，请到下方档案里手动选择文字')
       }
+      const sendFeedback = async (uid, kind) => {
+        try {
+          const r = await api('feedback', { uid, kind })
+          await refreshStatus()
+          if (!ref.current.dirty && (tab === 'memory' || tab === 'experience')) await loadDoc(tab, true)
+          showToast(kind ? '已标记「' + (FEEDBACK_LABEL[kind] || kind) + '」，之后检索与自动归纳会尊重你的纠正' : '已撤销这条纠正，重新按普通记录处理')
+          return r
+        } catch (e) { showToast('标记没有保存：' + e.message); throw e }
+      }
+      const setTaskStatus = async (key, next) => {
+        try {
+          const r = await api('taskStatus', { key, status: next })
+          await refreshStatus()
+          if (!ref.current.dirty && tab === 'todo') await loadDoc('todo', true)
+          showToast(next === 'done' ? '已确认完成，下次阶段整合不会再把它列为未闭环' : next === 'dismissed' ? '已标记不做了，不再作为待办提示' : '已恢复为待办候选')
+          return r
+        } catch (e) { showToast('待办状态没有保存：' + e.message); throw e }
+      }
       if (!status) return h('div', { className: 'ag-root' }, h('style', null, CSS), h('div', { className: 'ag-boot' }, h('div', { className: 'ag-brandmark' }, h(Icon.sprout, 30)), h('h1', null, '会成长的 AI'), h('p', null, statusErr ? '没能连上本机插件服务：' + statusErr : '正在打开你的四册本地档案…'), statusErr ? h('button', { type: 'button', className: 'ag-btn ag-btn-primary', onClick: refreshStatus }, h(Icon.refresh, 15), '再试一次') : h('div', { className: 'ag-boot-dots' }, h('i'), h('i'), h('i'))))
       const s = status
       const settings = s.settings || {}
@@ -412,6 +504,7 @@ window.__ModuleLoader__.load({
       if (!s.enabled) jobPill = h('div', { className: 'ag-job-idle' }, h('span', { className: 'ag-dot gray' }), '自动整理已暂停 · 不写入 · 不读取规则 · 不调用模型')
       else if (latest && latest.status === 'scheduled') { const remain = Math.max(0, Math.ceil(((latest.dueAt || 0) - Math.max(tick, Date.now())) / 1000)); jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-spinner' }), '已稳稳收到上轮 · 约 ', h('strong', null, remain + ' 秒'), '后整理进四册', h('span', { className: 'ag-job-sub' }, '期间可继续聊，不用等我确认')) }
       else if (latest && latest.status === 'running') jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-spinner' }), '正在整理上一轮…')
+      else if (latest && latest.status === 'paused') jobPill = h('div', { className: 'ag-job-live paused' }, h('span', { className: 'ag-dot amber' }), '云端步骤已按隐私预检暂停 · 本机轻量记录已保留', latest.note ? h('span', { className: 'ag-job-sub' }, latest.note) : null)
       else if (latest && latest.status === 'failed') jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-dot red' }), '上次自动整理失败：' + (latest.error || '未知原因') + '。展开下方设置可重试。')
       else if (latest && latest.status === 'done') jobPill = h('div', { className: 'ag-job-live done' }, h(Icon.check, 15), '上轮已自动沉淀：' + (latest.turns || 0) + ' 轮 · ' + (latest.mode === 'refined' ? 'AI 精炼' + (latest.tokens ? ' · ' + fmtCount(latest.tokens) + ' token' : '') : '轻量模式 · 0 额外 token') + ' · ' + fmtClock(latest.finishedAt), latest.note ? h('span', { className: 'ag-job-sub' }, latest.note) : null)
       else jobPill = h('div', { className: 'ag-job-idle' }, h('span', { className: 'ag-dot green' }), '自动成长守候中 · 每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒自动整理')
@@ -422,7 +515,7 @@ window.__ModuleLoader__.load({
         h('style', null, CSS),
         h('header', { className: 'ag-header' },
           h('div', { className: 'ag-brand' }, h('div', { className: 'ag-brandmark' }, h(Icon.sprout, 27)), h('div', null, h('h1', { className: 'ag-title' }, '会成长的 AI', h('span', { className: 'ag-title-tag' }, '本地档案')), h('p', { className: 'ag-tagline' }, '每聊一次，更懂你一点。把你的习惯、经验和未完成的事，稳稳收进四册。'))),
-          h('div', { className: 'ag-header-right' }, h('span', { className: 'ag-local-pill' }, h(Icon.lock, 13), '只存在这台电脑'), h('button', { type: 'button', className: 'ag-iconbtn', title: '刷新状态与档案', 'aria-label': '刷新状态与档案', onClick: async () => { await refreshStatus(); if (tab !== 'sync') loadDoc(tab, true) } }, h(Icon.refresh, 16)))),
+          h('div', { className: 'ag-header-right' }, h('span', { className: 'ag-local-pill', title: s.enabled && settings.autoRefine ? '四册保存在本机；单轮精炼、阶段整合和抽检会把节选发送给你选择的大模型' : '关闭云精炼时，四册与备份只保存在本机' }, h(Icon.lock, 13), s.enabled && settings.autoRefine ? '档案存本机 · 云整理按需发送节选' : '只存在这台电脑'), h('button', { type: 'button', className: 'ag-iconbtn', title: '刷新状态与档案', 'aria-label': '刷新状态与档案', onClick: async () => { await refreshStatus(); if (tab !== 'sync') loadDoc(tab, true) } }, h(Icon.refresh, 16)))),
         h('section', { className: 'ag-hero ' + (s.enabled ? 'is-on' : 'is-off'), 'aria-label': '自动成长总开关' },
           h('div', { className: 'ag-hero-icon' }, h(Icon.power, 27)),
           h('div', { className: 'ag-hero-copy' },
@@ -444,9 +537,9 @@ window.__ModuleLoader__.load({
             h('span', { className: 'ag-tab-no' }, t.no),
             h('span', { className: 'ag-tab-text' }, h('strong', null, t.label), h('small', null, t.hint)),
             t.id === 'memory' || t.id === 'experience' ? (stats.totalTurns ? h('span', { className: 'ag-tab-badge' }, fmtCount(stats.totalTurns)) : null) : t.id === 'sync' && s.sync.batches ? h('span', { className: 'ag-tab-badge' }, s.sync.batches) : null))),
-        tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger }),
+        tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger, taskItems: s.taskItems || [], feedbackStats: s.feedbackStats || {}, onFeedback: sendFeedback, onTaskStatus: setTaskStatus }),
         h(SettingsPanel, { status: s, onRefresh: refreshStatus }),
-        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.3.1 · 四册与备份都在本机'), h('span', null, '记忆是参考，不是命令；AI 归纳的偏好先当候选，正式规则由你确认。')),
+        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.4.0 · 四册与备份都在本机 · 纠正、反馈与抽检可追溯'), h('span', null, '记忆是参考，不是命令；AI 归纳的偏好先当候选，正式规则由你确认。')),
         h(Toast, { text: toast })
       )
     }
@@ -609,8 +702,12 @@ window.__ModuleLoader__.load({
 .ag-delay { display:flex; align-items:center; gap:5px; flex:none; font-size:12px; color:var(--dsw-alias-label-secondary,#64748b); } .ag-delay input { width:60px; height:32px; padding:0 7px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-primary,#17212b); font-family:inherit; font-size:12px; } .ag-delay .ag-btn { height:32px; padding:0 9px; }
 .ag-settings-foot { display:flex; gap:6px; align-items:flex-start; margin-top:11px; padding-top:10px; border-top:1px dashed var(--dsw-alias-border-l1,#e2e8f0); font-size:10.5px; line-height:1.65; color:var(--dsw-alias-label-secondary,#64748b); overflow-wrap:anywhere; } .ag-settings-foot > svg { flex:none; margin-top:2px; } .ag-settings-foot code { font-family:'Cascadia Mono',Consolas,monospace; font-size:10px; padding:0 4px; border-radius:4px; background:var(--dsw-alias-bg-layer-2,#f1f5f9); color:var(--dsw-alias-label-secondary,#475569); }
 .ag-footer { display:flex; justify-content:space-between; gap:8px 18px; flex-wrap:wrap; padding:16px 4px 0; font-size:10.5px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-local-msg { display:flex; align-items:flex-start; gap:7px; margin:8px 0 0; padding:9px 11px; border-radius:10px; border:1px solid color-mix(in srgb,#0f9f8f 38%,transparent); background:color-mix(in srgb,#14b8a6 10%,transparent); color:var(--dsw-alias-label-primary,#123a38); font-size:12px; line-height:1.65; } .ag-local-msg > svg { flex:none; margin-top:2px; color:#0f9f8f; }
+.ag-setting-divider { height:1px; margin:11px 0; background:var(--dsw-alias-border-l1,#e2e8f0); opacity:.72; }
+.ag-audit-row { align-items:flex-start; } .ag-audit-details { margin-top:7px; font-size:11px; line-height:1.65; color:var(--dsw-alias-label-secondary,#64748b); } .ag-audit-details summary { cursor:pointer; color:#0f766e; font-weight:600; width:max-content; max-width:100%; } .ag-audit-item { margin-top:7px; padding:8px 10px; border-radius:9px; border:1px solid color-mix(in srgb,#f59e0b 36%,transparent); background:color-mix(in srgb,#f59e0b 8%,transparent); display:flex; flex-direction:column; gap:2px; overflow-wrap:anywhere; } .ag-audit-item strong { color:var(--dsw-alias-label-primary,#1e293b); font-weight:600; } .ag-audit-ok { margin:6px 0 0; color:#0f766e; font-size:11px; }
 .ag-toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); z-index:80; display:flex; align-items:center; gap:6px; padding:10px 16px; border-radius:12px; background:#123a38; color:#eafffb; font-size:12.5px; font-weight:550; box-shadow:0 8px 26px rgba(15,23,42,.24); max-width:calc(100vw - 36px); animation:agtoast .22s ease-out; }
 @keyframes agtoast { from { opacity:0; transform:translate(-50%,8px); } to { opacity:1; transform:translate(-50%,0); } }
+@media (prefers-color-scheme:dark) { .ag-audit-details summary,.ag-audit-ok { color:#6ee7d6; } }
 @media (prefers-color-scheme:dark) { .ag-md-h3 { color:#5eead4; } .ag-title-tag,.ag-cost-pill,.ag-tab.active .ag-tab-text strong,.ag-btn-primary-soft,.ag-ledger-title,.ag-linkbtn,.ag-kicker { color:#6ee7d6; } .ag-tab.active .ag-tab-no { color:#6ee7d6; } .ag-mini-chip.amber { color:#fbbf24; } .ag-max-hint { color:#fbbf24; } .ag-hero-eyebrow { color:#6ee7d6; } .ag-hero.is-on .ag-hero-state { color:#6ee7d6; } .ag-job-live.done { color:#6ee7d6; } .ag-mini-chip.teal { color:#6ee7d6; } .ag-pill.soft { color:#6ee7d6; } }
 @container (max-width:980px) { .ag-hero { grid-template-columns:auto minmax(0,1fr); } .ag-master { grid-column:1 / -1; justify-self:start; } .ag-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .ag-tabs { flex-wrap:wrap; } .ag-tab { flex:1 1 160px; } .ag-step-line { display:none; } .ag-sync-flow { gap:9px 14px; } }
 @container (max-width:640px) { .ag-root { padding:16px 14px 26px; } .ag-header { flex-wrap:wrap; } .ag-title { font-size:20px; } .ag-tagline { font-size:12px; } .ag-hero { padding:18px 16px 15px; gap:12px; border-radius:16px; } .ag-hero-icon { width:44px; height:44px; border-radius:13px; } .ag-hero-copy h2 { font-size:19px; } .ag-hero-copy p { font-size:12px; } .ag-master { justify-self:stretch; justify-content:space-between; } .ag-stats { gap:7px; } .ag-stat { padding:10px 11px; } .ag-stat-value { font-size:21px; } .ag-panel-head { padding:14px 14px 11px; } .ag-doc-meta { padding:7px 14px; } .ag-paper { padding:15px 15px 20px; max-height:none; } .ag-panel-actions { justify-content:flex-start; } .ag-ledger { padding:10px 14px 11px; } .ag-setting-row { gap:12px; } .ag-sync-grid { padding:12px 13px 14px; } .ag-sync-flow { padding:11px 14px; } .ag-panel-head > .ag-pill { margin-left:2px; } }
