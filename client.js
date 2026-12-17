@@ -1,6 +1,6 @@
 /* 会成长的 AI · Web client for DSH. The host owns all data and logic; this file only renders and calls the same-origin route. */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-ai-growth',
+  id: 'dsh-ai-growth',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -247,17 +247,26 @@ window.__ModuleLoader__.load({
       const [modelsErr, setModelsErr] = useState('')
       const [busy, setBusy] = useState('')
       const [localErr, setLocalErr] = useState('')
+      const [localMsg, setLocalMsg] = useState('')
       const [delayDraft, setDelayDraft] = useState(String(status.settings.delaySeconds || 10))
+      const [everyDraft, setEveryDraft] = useState(String(status.settings.synthesisEvery || 4))
       const latest = status.jobs && status.jobs[0]
+      const usage = status.usage || {}
+      const insights = status.synthesis || null
       const loadModels = useCallback(async () => {
         setModelsLoading(true); setModelsErr('')
         try { const v = await api('models'); setModels(v.models || []) } catch (e) { setModelsErr(e.message) } finally { setModelsLoading(false) }
       }, [])
       useEffect(() => { if (open) loadModels() }, [open, loadModels])
       useEffect(() => { setDelayDraft(String(status.settings.delaySeconds || 10)) }, [status.settings.delaySeconds])
+      useEffect(() => { setEveryDraft(String(status.settings.synthesisEvery || 4)) }, [status.settings.synthesisEvery])
       const update = async (patch, label) => {
-        setBusy(label || 'settings'); setLocalErr('')
+        setBusy(label || 'settings'); setLocalErr(''); setLocalMsg('')
         try { await api('updateSettings', { settings: patch }); await onRefresh() } catch (e) { setLocalErr(e.message) } finally { setBusy('') }
+      }
+      const synthesize = async () => {
+        setBusy('synth'); setLocalErr(''); setLocalMsg('')
+        try { const r = await api('synthesizeNow'); await onRefresh(); setLocalMsg(r.note || '阶段整合完成，已写入阶段记忆与待审偏好。') } catch (e) { setLocalErr(e.message) } finally { setBusy('') }
       }
       const retry = async () => {
         if (!latest || !latest.sessionId) return
@@ -273,35 +282,43 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'ag-settings ' + (open ? 'is-open' : '') },
         h('button', { type: 'button', className: 'ag-settings-summary', 'aria-expanded': open, onClick: () => setOpen(!open) },
           h('span', { className: 'ag-settings-icon' }, h(Icon.spark, 17)),
-          h('span', { className: 'ag-settings-heading' }, h('strong', null, '省 token 与自动整理设置'), h('span', null, status.enabled && status.settings.autoRefine ? 'AI 精炼已开 · 每轮会额外调用一次总结模型' : '当前轻量模式 · 自动整理不调用模型，0 额外 token')),
+          h('span', { className: 'ag-settings-heading' }, h('strong', null, '第二大脑 · 成长引擎设置'), h('span', null, status.enabled && status.settings.autoRefine ? 'AI 精炼与阶段整合已开 · 每轮学一点，定期把多轮经验串起来' : '当前轻量模式 · 只留档不调用模型，开启 AI 精炼后才会主动变聪明')),
           h('span', { className: 'ag-settings-chevron' }, open ? '收起' : '展开设置')),
         open ? h('div', { className: 'ag-settings-body' },
           localErr ? h('div', { className: 'ag-alert' }, h(Icon.info, 16), h('span', null, localErr)) : null,
           h('div', { className: 'ag-setting-row' },
-            h('div', { className: 'ag-setting-copy' }, h('strong', null, '把对话规则注入给 AI'), h('p', null, '开启时，每轮都会把从「对话规则」摘出的短摘要带入提示词，让 AI 更懂你。摘要约 ', h('strong', null, fmtCount((status.rulesDigest || '').length) + ' 字符'), '（实际 token 随模型分词而变）；关闭后 AI 不读摘要，但本地记录仍可继续。')),
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, '把规则与最近关注注入给 AI'), h('p', null, '开启时，每轮把已确认的「对话规则」摘要和最近几轮的关注点带入提示词，新会话也能更快懂你。规则约 ', h('strong', null, fmtCount((status.rulesDigest || '').length) + ' 字符'), '，最近关注约 ', h('strong', null, fmtCount((status.focusDigest || '').length) + ' 字符'), '；实际 token 随模型分词而变。AI 自己归纳的偏好不会混进已确认规则。')),
             h(Toggle, { checked: status.settings.autoInject, onChange: v => update({ autoInject: v }, 'inject'), label: '把对话规则注入给 AI' })),
           h('div', { className: 'ag-setting-divider' }),
           h('div', { className: 'ag-setting-row' },
-            h('div', { className: 'ag-setting-copy' }, h('strong', null, 'AI 精炼总结 · 质量更好但耗 token'), h('p', null, '默认关闭：用不调用模型的轻量整理写出这轮记忆与经验，0 额外 token，但文字比较模板化。开启后，每轮结束 10 秒会额外调用一次你选的模型做忠实摘要；失败自动退回轻量模式，不丢记录。')),
-            h(Toggle, { checked: status.settings.autoRefine, onChange: toggleRefine, disabled: busy === 'refine' || (!status.settings.autoRefine && !selVal && (modelsLoading || !models.length)), label: 'AI 精炼总结' })),
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, 'AI 精炼与阶段整合 · 主动把经验变聪明'), h('p', null, '开启后，每轮结束约 10 秒先让第二大脑模型理解这一轮：提炼目标、结论、可迁移经验、明确待办与协作偏好；每积累 ' + (status.settings.synthesisEvery || 4) + ' 轮精炼记忆，再自动做一次阶段整合，把多次经历归纳成阶段画像、做事习惯、偏好候选和未闭环线索，并更新「最近关注」。单轮失败退回轻量记录，阶段整合失败下批重试，不丢已有成果。')),
+            h(Toggle, { checked: status.settings.autoRefine, onChange: toggleRefine, disabled: busy === 'refine' || (!status.settings.autoRefine && !selVal && (modelsLoading || !models.length)), label: 'AI 精炼与阶段整合' })),
           status.settings.autoRefine ? h('div', { className: 'ag-model-row' },
-            h('label', { htmlFor: 'ag-model-select' }, '总结模型'),
+            h('label', { htmlFor: 'ag-model-select' }, '第二大脑模型'),
             h('select', { id: 'ag-model-select', className: 'ag-select', value: selVal, disabled: busy === 'model' || modelsLoading, onChange: e => chooseModel(e.target.value) },
               !models.length ? h('option', { value: '' }, modelsLoading ? '正在读取可用模型…' : '还没有读取到模型') : null,
               !selVal && models.length ? h('option', { value: '' }, '请选择本次精炼用的模型') : null,
               models.map((m, i) => h('option', { key: i, value: m.provider + '|||' + m.model }, (m.providerName || m.provider) + ' · ' + (m.name || m.model)))),
             h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: loadModels, disabled: modelsLoading }, h(Icon.refresh, 14), modelsLoading ? '读取中' : '换一批'),
             modelsErr ? h('span', { className: 'ag-inline-error' }, '读取模型失败：' + modelsErr) : null,
-            h('p', { className: 'ag-setting-hint' }, '这里只列出当前已配置且能查询到目录的对话模型；只用于总结这几轮对话，不会自动操作电脑。若模型没有返回约定的 JSON，仍会退回轻量结果。')) : null,
+            h('p', { className: 'ag-setting-hint' }, '这里只列出当前已配置且能查询到目录的对话模型；只用于阅读节选、提炼记忆与阶段归纳，不会自动操作电脑。优先选便宜、稳定、擅长中文归纳的模型；模型没按约定返回 JSON 时会重试，仍失败则保留轻量结果。')) : null,
+          status.settings.autoRefine ? h('div', { className: 'ag-setting-row ag-subrow' },
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, '每几轮精炼记忆做一次阶段整合'), h('p', null, '默认 4 轮，范围 2–20。阶段整合会带上：已确认的对话规则、最近至多 16 轮精炼记忆、上一版阶段摘要，所以它能修正旧判断、发现跨会话的习惯和还没闭环的事。')),
+            h('div', { className: 'ag-delay' }, h('input', { type: 'number', min: 2, max: 20, step: 1, value: everyDraft, 'aria-label': '阶段整合间隔轮数', onChange: e => setEveryDraft(e.target.value) }), h('span', null, '轮'), h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', disabled: busy === 'every' || String(status.settings.synthesisEvery || 4) === String(everyDraft) || !Number.isFinite(Number(everyDraft)) || Number(everyDraft) < 2 || Number(everyDraft) > 20, onClick: () => update({ synthesisEvery: Number(everyDraft) }, 'every') }, '应用'))) : null,
           h('div', { className: 'ag-setting-divider' }),
           h('div', { className: 'ag-setting-row' },
             h('div', { className: 'ag-setting-copy' }, h('strong', null, '每轮结束后等待多少秒再整理'), h('p', null, '默认 10 秒。多给几秒能让最后的回复或工具结果落盘；同一对话又发来新消息时，会从这一轮结束重新计时。可填 3–120 秒。')),
             h('div', { className: 'ag-delay' }, h('input', { type: 'number', min: 3, max: 120, step: 1, value: delayDraft, 'aria-label': '自动整理延迟秒数', onChange: e => setDelayDraft(e.target.value) }), h('span', null, '秒'), h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', disabled: busy === 'delay' || String(status.settings.delaySeconds) === String(delayDraft) || !Number.isFinite(Number(delayDraft)) || Number(delayDraft) < 3 || Number(delayDraft) > 120, onClick: () => update({ delaySeconds: Number(delayDraft) }, 'delay') }, '应用'))),
           h('div', { className: 'ag-setting-divider' }),
           h('div', { className: 'ag-setting-row' },
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, '阶段综合记忆'), h('p', null, insights ? '上次整理于 ' + fmtTime(insights.updatedAt) + '：综合了 ' + fmtCount(insights.refinedCount || insights.turnCount || 0) + ' 轮精炼记忆（本轮读了最近 ' + fmtCount(insights.covered || 0) + ' 轮），提炼出 ' + ((insights.patterns || []).length + (insights.preferences || []).length) + ' 条习惯/偏好线索和 ' + (insights.openThreads || []).length + ' 条未闭环线索。' + (insights.overview ? '当前阶段画像：' + insights.overview : '') : '还没有阶段综合记忆。开启 AI 精炼并累计到设定轮数后会自动生成；也可以现在手动触发一次，把已有精炼记忆归纳起来。')),
+            h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', disabled: busy === 'synth' || !status.enabled || !status.settings.autoRefine || !(usage.refineCalls > 0), title: !status.settings.autoRefine ? '先开启 AI 精炼并完成至少一轮精炼' : '立即把已有精炼记忆归纳为阶段综合记忆', onClick: synthesize }, h(Icon.spark, 14), busy === 'synth' ? '正在整合…' : '立即阶段整合')),
+          h('div', { className: 'ag-setting-divider' }),
+          h('div', { className: 'ag-setting-row' },
             h('div', { className: 'ag-setting-copy' }, h('strong', null, '最近一次自动整理'), h('p', null, latest ? [latest.status === 'done' ? '已完成' : latest.status === 'scheduled' ? '等待中（约 ' + Math.max(0, Math.ceil(((latest.dueAt || 0) - Date.now()) / 1000)) + ' 秒后）' : latest.status === 'running' ? '正在整理' : latest.status === 'failed' ? '失败' : latest.status === 'cancelled' ? '已取消' : latest.status === 'skipped' ? '已跳过' : latest.status, latest.status === 'done' ? ' · ' + (latest.turns || 0) + ' 轮 · ' + (latest.mode === 'refined' ? 'AI 精炼' : '轻量 · 0 token') : '', latest.error ? ' · ' + latest.error : '', latest.task && latest.status === 'failed' ? ' · ' + latest.task : ''].filter(Boolean).join('') : '开启大开关并完成一轮对话后，这里会显示结果。')),
             status.enabled && latest && (latest.status === 'failed' || latest.status === 'interrupted' || latest.status === 'cancelled') && latest.sessionId ? h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', disabled: busy === 'retry', onClick: retry }, h(Icon.refresh, 14), busy === 'retry' ? '重试中…' : '重试上次整理') : null),
-          h('div', { className: 'ag-settings-foot' }, h(Icon.lock, 14), h('span', null, '档案只保存在这台电脑：', h('code', null, status.docsDir || '本地数据目录'), '；旧版放在同级的 backups 文件夹。AI 精炼只发送本轮必要的脱敏节选，不发送整份档案。'))
+          h('div', { className: 'ag-usage-line' }, h(Icon.info, 14), h('span', null, '模型实际报告的用量：AI 精炼 ' + fmtCount(usage.refineCalls || 0) + ' 次，合计 ' + fmtCount(usage.refineTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.refineInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.refineCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.refineOutputTokens || 0) + '）；阶段整合 ' + fmtCount(usage.synthesisCalls || 0) + ' 次，合计 ' + fmtCount(usage.synthesisTokens || 0) + ' token（未缓存输入 ' + fmtCount(usage.synthesisInputTokens || 0) + ' + 缓存命中 ' + fmtCount(usage.synthesisCacheReadTokens || 0) + ' + 输出 ' + fmtCount(usage.synthesisOutputTokens || 0) + '）。失败重试：精炼 ' + fmtCount(usage.refineFailed || 0) + ' 次，阶段 ' + fmtCount(usage.synthesisFailed || 0) + ' 次。合计来自模型报告的 totalTokens；缓存命中通常比未缓存输入便宜。这里只统计本插件主动调用，不等于整日账单。')),
+          h('div', { className: 'ag-settings-foot' }, h(Icon.lock, 14), h('span', null, '档案只保存在这台电脑：', h('code', null, status.docsDir || '本地数据目录'), '；旧版放在同级的 backups 文件夹。开启 AI 精炼后，会把本轮对话节选（通常为提问与最终回答各至多约 1600 字的压缩节选）与已确认规则交给所选模型；阶段整合再发送最近至多 16 轮精炼记忆、已确认规则和旧阶段摘要，不发送整本三册。发送前会遮蔽常见密钥、邮箱、手机号等，但不是完整敏感信息保险；正式公文、真实名单、隐私内容请先关云精炼或手动脱敏。'))
         ) : null
       )
     }
@@ -396,7 +413,7 @@ window.__ModuleLoader__.load({
       else if (latest && latest.status === 'scheduled') { const remain = Math.max(0, Math.ceil(((latest.dueAt || 0) - Math.max(tick, Date.now())) / 1000)); jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-spinner' }), '已稳稳收到上轮 · 约 ', h('strong', null, remain + ' 秒'), '后整理进四册', h('span', { className: 'ag-job-sub' }, '期间可继续聊，不用等我确认')) }
       else if (latest && latest.status === 'running') jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-spinner' }), '正在整理上一轮…')
       else if (latest && latest.status === 'failed') jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-dot red' }), '上次自动整理失败：' + (latest.error || '未知原因') + '。展开下方设置可重试。')
-      else if (latest && latest.status === 'done') jobPill = h('div', { className: 'ag-job-live done' }, h(Icon.check, 15), '上轮已自动沉淀：' + (latest.turns || 0) + ' 轮 · ' + (latest.mode === 'refined' ? 'AI 精炼' : '轻量模式 · 0 额外 token') + ' · ' + fmtClock(latest.finishedAt), latest.note ? h('span', { className: 'ag-job-sub' }, latest.note) : null)
+      else if (latest && latest.status === 'done') jobPill = h('div', { className: 'ag-job-live done' }, h(Icon.check, 15), '上轮已自动沉淀：' + (latest.turns || 0) + ' 轮 · ' + (latest.mode === 'refined' ? 'AI 精炼' + (latest.tokens ? ' · ' + fmtCount(latest.tokens) + ' token' : '') : '轻量模式 · 0 额外 token') + ' · ' + fmtClock(latest.finishedAt), latest.note ? h('span', { className: 'ag-job-sub' }, latest.note) : null)
       else jobPill = h('div', { className: 'ag-job-idle' }, h('span', { className: 'ag-dot green' }), '自动成长守候中 · 每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒自动整理')
       const docTabs = [{ id: 'todo', label: '待办清单' }, { id: 'rules', label: '对话规则' }, { id: 'memory', label: '对话记忆' }, { id: 'experience', label: '对话经验' }]
       const activeMeta = docTabs.find(t => t.id === tab)
@@ -411,9 +428,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ag-hero-copy' },
             h('div', { className: 'ag-hero-eyebrow' }, s.enabled ? 'AUTO GROWTH · 正在成长' : 'AUTO GROWTH · 休息一下'),
             h('h2', null, '自动成长', h('span', { className: 'ag-hero-state' }, s.enabled ? '已开启' : '已关闭')),
-            h('p', null, s.enabled ? '每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒，自动整理成四册并更新下方模块。不想用或想省 token 时，随时一键关闭。' : '现在不写入任何记忆，不往 AI 的提示词里加规则，也不调用模型。想让它继续懂你时，打开就好。')),
+            h('p', null, s.enabled ? (settings.autoRefine ? '每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒，AI 先精炼这一轮；每 ' + (settings.synthesisEvery || 4) + ' 轮再做一次阶段整合，把经验沉淀进四册。不用时随时一键关闭。' : '每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒自动留档；当前只走轻量记录，开启下方 AI 精炼后才会主动理解与阶段归纳。') : '现在不写入任何记忆，不往 AI 的提示词里加规则，也不调用模型。想让它继续懂你时，打开就好。')),
           h('button', { type: 'button', role: 'switch', 'aria-checked': s.enabled ? 'true' : 'false', 'aria-label': '自动成长总开关', className: 'ag-master ' + (s.enabled ? 'is-on' : ''), disabled: toggling, onClick: toggleMaster }, h('span', { className: 'ag-master-label' }, toggling ? '切换中…' : s.enabled ? '已开启' : '已关闭'), h('span', { className: 'ag-master-track' }, h('span', { className: 'ag-master-knob' }, h(Icon.power, 18)))),
-          h('div', { className: 'ag-hero-foot' }, h('span', { className: 'ag-cost-pill' }, h('b', null, '轻量整理 · 0 额外 token')), h('span', { className: 'ag-cost-item' }, '规则注入：' + (s.enabled && settings.autoInject ? '开 · 约 ' + fmtCount((s.rulesDigest || '').length) + ' 字符' : '关')), h('span', { className: 'ag-cost-item' }, 'AI 精炼：' + (s.enabled && settings.autoRefine ? '开 · 另计 token' : '关')))
+          h('div', { className: 'ag-hero-foot' }, h('span', { className: 'ag-cost-pill' }, h('b', null, s.enabled && settings.autoRefine ? '成长引擎 · AI 精炼 + 定期阶段整合' : '轻量记录 · 0 额外整理 token')), h('span', { className: 'ag-cost-item' }, '规则注入：' + (s.enabled && settings.autoInject ? '开 · 约 ' + fmtCount((s.rulesDigest || '').length) + ' 字符' : '关')), h('span', { className: 'ag-cost-item' }, '最近关注：' + (s.enabled && settings.autoInject && s.focusDigest ? '约 ' + fmtCount(s.focusDigest.length) + ' 字符' : '暂无')), h('span', { className: 'ag-cost-item' }, 'AI 精炼：' + (s.enabled && settings.autoRefine ? '开 · 已用 ' + fmtCount(Number((s.usage || {}).refineTokens || 0) + Number((s.usage || {}).synthesisTokens || 0)) + ' token' : '关')))
         ),
         h('div', { className: 'ag-job ' + (s.enabled ? 'live' : 'idle') }, jobPill),
         statusErr ? h('div', { className: 'ag-alert ag-top-alert', role: 'alert' }, h(Icon.info, 16), h('span', null, '状态同步暂时断开：' + statusErr + '（本地记录仍保留）'), h('button', { type: 'button', className: 'ag-alert-btn', onClick: refreshStatus }, '重试')) : null,
@@ -429,7 +446,7 @@ window.__ModuleLoader__.load({
             t.id === 'memory' || t.id === 'experience' ? (stats.totalTurns ? h('span', { className: 'ag-tab-badge' }, fmtCount(stats.totalTurns)) : null) : t.id === 'sync' && s.sync.batches ? h('span', { className: 'ag-tab-badge' }, s.sync.batches) : null))),
         tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger }),
         h(SettingsPanel, { status: s, onRefresh: refreshStatus }),
-        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.1 · 四册与备份都在本机'), h('span', null, '记忆是参考，不是命令；自动提取的候选，等你确认才算数。')),
+        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.3.1 · 四册与备份都在本机'), h('span', null, '记忆是参考，不是命令；AI 归纳的偏好先当候选，正式规则由你确认。')),
         h(Toast, { text: toast })
       )
     }
@@ -587,6 +604,8 @@ window.__ModuleLoader__.load({
 .ag-toggle { flex:none; position:relative; width:46px; height:26px; margin-top:2px; border-radius:20px; border:1px solid var(--dsw-alias-border-l2,#cbd5e1); background:#e2e8f0; cursor:pointer; padding:0; transition:background .2s,border-color .2s; } .ag-toggle.is-on { background:#0f9f8f; border-color:#0f9f8f; } .ag-toggle-knob { position:absolute; top:2px; left:2px; width:20px; height:20px; border-radius:50%; background:#fff; box-shadow:0 1px 4px rgba(15,23,42,.22); transition:transform .2s cubic-bezier(.34,1.3,.64,1); } .ag-toggle.is-on .ag-toggle-knob { transform:translateX(20px); } .ag-toggle:disabled { opacity:.5; cursor:default; }
 .ag-model-row { display:flex; align-items:center; flex-wrap:wrap; gap:7px; padding:10px 0 0; } .ag-model-row label { font-size:11.5px; font-weight:650; color:var(--dsw-alias-label-secondary,#475569); } .ag-select { flex:1; min-width:210px; max-width:420px; height:32px; padding:0 8px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-primary,#17212b); font-family:inherit; font-size:12px; }
 .ag-setting-hint { flex-basis:100%; margin:2px 0 0; font-size:10.5px; color:var(--dsw-alias-label-secondary,#64748b); line-height:1.65; } .ag-inline-error { font-size:11px; color:#b91c1c; }
+.ag-subrow { margin-top:8px; padding:10px 12px; border-radius:12px; background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,#f1f5f9) 58%, transparent); }
+.ag-usage-line { display:flex; align-items:flex-start; gap:7px; margin-top:11px; padding:10px 12px; border-radius:10px; font-size:11px; line-height:1.7; color:var(--dsw-alias-label-secondary,#475569); background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,#f1f5f9) 68%, transparent); border:1px solid var(--dsw-alias-border-l1,#e2e8f0); overflow-wrap:anywhere; } .ag-usage-line > svg { flex:none; margin-top:2px; }
 .ag-delay { display:flex; align-items:center; gap:5px; flex:none; font-size:12px; color:var(--dsw-alias-label-secondary,#64748b); } .ag-delay input { width:60px; height:32px; padding:0 7px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-primary,#17212b); font-family:inherit; font-size:12px; } .ag-delay .ag-btn { height:32px; padding:0 9px; }
 .ag-settings-foot { display:flex; gap:6px; align-items:flex-start; margin-top:11px; padding-top:10px; border-top:1px dashed var(--dsw-alias-border-l1,#e2e8f0); font-size:10.5px; line-height:1.65; color:var(--dsw-alias-label-secondary,#64748b); overflow-wrap:anywhere; } .ag-settings-foot > svg { flex:none; margin-top:2px; } .ag-settings-foot code { font-family:'Cascadia Mono',Consolas,monospace; font-size:10px; padding:0 4px; border-radius:4px; background:var(--dsw-alias-bg-layer-2,#f1f5f9); color:var(--dsw-alias-label-secondary,#475569); }
 .ag-footer { display:flex; justify-content:space-between; gap:8px 18px; flex-wrap:wrap; padding:16px 4px 0; font-size:10.5px; color:var(--dsw-alias-label-secondary,#64748b); }

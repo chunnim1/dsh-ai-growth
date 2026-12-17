@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { digestMarkdown, formatAutoEntry } from '../lib/markdown.mjs?v=20261217c';
-import { redact, stripControl } from '../lib/redact.mjs';
+import { digestMarkdown, formatAutoEntry } from '../lib/markdown.mjs?v=20261218a';
+import { redact, stripControl, clipChars } from '../lib/redact.mjs';
 
 export const DOC_META = [
   { id: 'rules', file: '01_AI属性与宿主画像.md', title: '对话规则', subtitle: 'AI 该是谁 · 怎么跟你配合', icon: '01' },
@@ -21,7 +21,7 @@ export const emptyState = () => ({
   schema: 1,
   revision: 0,
   enabled: false,
-  settings: { autoRefine: false, autoInject: true, delaySeconds: 10, provider: '', model: '', maxDocKb: 768 },
+  settings: { autoRefine: false, autoInject: true, delaySeconds: 10, provider: '', model: '', maxDocKb: 768, synthesisEvery: 4 },
   docs: Object.fromEntries(DOC_META.map(d => [d.id, { ...d, rev: 1, updatedAt: 0, charCount: 0 }])),
   sessions: {},
   seenSeq: {},
@@ -33,6 +33,13 @@ export const emptyState = () => ({
   stats: { totalTurns: 0, totalSessions: 0, refinedTurns: 0, heuristicTurns: 0 },
   sync: { lastImportedAt: 0, batches: 0, importedTurns: 0 },
   rulesDigest: '',
+  focusDigest: '',
+  // Cumulative, AI-written understanding of recent turns. This is derived data,
+  // always rebuilt from evidence and shown as "待验证"; it never becomes a rule.
+  synthesis: null,
+  // The provider's totalTokens can include cache-hit input on top of inputTokens
+  // and outputTokens. Keep the cache bucket separate so every displayed sum adds up.
+  usage: { refineCalls: 0, refineTokens: 0, refineInputTokens: 0, refineCacheReadTokens: 0, refineOutputTokens: 0, refineFailed: 0, synthesisCalls: 0, synthesisTokens: 0, synthesisInputTokens: 0, synthesisCacheReadTokens: 0, synthesisOutputTokens: 0, synthesisFailed: 0 },
   lastEventAt: 0,
   lastProcessedAt: 0,
   runtime: { startedAt: 0, listenerHits: 0, sessionEvents: 0 },
@@ -66,7 +73,16 @@ export class GrowthStore {
     await fs.mkdir(this.syncDir, { recursive: true });
     try { this.state = JSON.parse(await fs.readFile(this.stateFile, 'utf8')); }
     catch (e) { if (e.code !== 'ENOENT') throw e; this.state = emptyState(); }
-    this.state = { ...emptyState(), ...this.state, settings: { ...emptyState().settings, ...(this.state.settings || {}) }, docs: { ...emptyState().docs, ...(this.state.docs || {}) }, stats: { ...emptyState().stats, ...(this.state.stats || {}) }, sync: { ...emptyState().sync, ...(this.state.sync || {}) }, archive: { ...emptyState().archive, ...(this.state.archive || {}) }, runtime: { startedAt: now(), listenerHits: 0, sessionEvents: 0 } };
+    const priorUsage = this.state.usage || {};
+    this.state = { ...emptyState(), ...this.state, settings: { ...emptyState().settings, ...(this.state.settings || {}) }, docs: { ...emptyState().docs, ...(this.state.docs || {}) }, stats: { ...emptyState().stats, ...(this.state.stats || {}) }, sync: { ...emptyState().sync, ...(this.state.sync || {}) }, archive: { ...emptyState().archive, ...(this.state.archive || {}) }, usage: { ...emptyState().usage, ...priorUsage }, runtime: { startedAt: now(), listenerHits: 0, sessionEvents: 0 } };
+    // Older state files predate the cache bucket. Backfill only that missing bucket;
+    // newer files keep the provider-reported value even when a provider rounds oddly.
+    for (const kind of ['refine', 'synthesis']) {
+      const cacheKey = kind + 'CacheReadTokens';
+      if (priorUsage[cacheKey] === undefined) {
+        this.state.usage[cacheKey] = Math.max(0, Number(this.state.usage[kind + 'Tokens'] || 0) - Number(this.state.usage[kind + 'InputTokens'] || 0) - Number(this.state.usage[kind + 'OutputTokens'] || 0));
+      }
+    }
     this.state.archive.knownIds = Array.isArray(this.state.archive.knownIds) ? this.state.archive.knownIds : [];
     this.state.archive.imported = Array.isArray(this.state.archive.imported) ? this.state.archive.imported : [];
     this.state.runtime = { startedAt: now(), listenerHits: 0, sessionEvents: 0 };
@@ -111,6 +127,11 @@ export class GrowthStore {
     // Keep all confirmed rules, including the account-history guardrails appended at the end.
     // Current 27-rule book produces ~2,000 characters; the large switch can disable injection.
     this.state.rulesDigest = digestMarkdown(md, 6000);
+    // A few recent threads make the assistant aware of what the owner is doing
+    // now. This is explicitly unconfirmed reference data, not a collaboration rule.
+    const recent = Object.values(this.state.sessions || {}).flatMap(s => (s.turns || []).map(t => ({ ...t, sessionTitle: s.title || '' })))
+      .filter(t => t.mode !== 'imported' && t.title).sort((a, b) => Number(b.recordedAt || 0) - Number(a.recordedAt || 0)).slice(0, 3);
+    this.state.focusDigest = recent.map(t => `• ${clipChars(stripControl(t.title || '对话'), 50)}${t.memory ? '：' + clipChars(stripControl(t.memory), 105) : ''}`).join('\n');
     if (save) await this.persist();
   }
   bump() { this.state.revision = (this.state.revision || 0) + 1; }
@@ -201,11 +222,20 @@ export class GrowthStore {
     };
     const all = Object.values(this.state.sessions).flatMap(s => (s.turns || []).map(t => ({ t, s })));
     const mark = t => `<!-- AG:${String(t.uid || '').replace(/[^a-zA-Z0-9:._-]/g, '_')} -->`;
-    const mem = all.map(({ t }) => `${mark(t)}\n### ${label(t)} · ${t.title || '对话记录'}\n${formatAutoEntry({ ...t, durationMs: 0 }) || '- 已收到这轮，等待文字回复。'}`).join('\n\n');
-    const exp = all.map(({ t }) => `${mark(t)}\n### ${label(t)} · ${t.title || '对话记录'}\n- ${t.experience || '轻量模式未做语义提炼，暂无可复用经验（待补充）。'}\n- 工具：${t.tools?.length ? t.tools.join('、') : '没有调用外部工具'}`).join('\n\n');
+    const syn = this.state.synthesis;
+    const synWhen = syn?.updatedAt ? label({ recordedAt: syn.updatedAt }) : '';
+    const synMeta = syn ? `> 由 ${syn.model || '所选模型'} 于 ${synWhen} 综合 ${syn.turnCount || 0} 轮真实记录归纳；是可能随新证据修正的认识，不是新指令。\n\n` : '';
+    const synMem = syn?.overview ? `### 阶段综合记忆 · AI归纳\n${synMeta}- ${syn.overview}\n\n` : '';
+    const synExp = syn?.patterns?.length ? `### 跨轮经验规律 · AI阶段归纳（待验证）\n${synMeta}${syn.patterns.map(p => `- **[${p.confidence || '中'}] ${p.text}**${p.evidence ? `（依据：${p.evidence}）` : ''}`).join('\n')}\n\n` : '';
+    const mem = synMem + all.map(({ t }) => `${mark(t)}\n### ${label(t)} · ${t.title || '对话记录'}\n${formatAutoEntry({ ...t, durationMs: 0 }) || '- 已收到这轮，等待文字回复。'}`).join('\n\n');
+    const exp = synExp + all.map(({ t }) => `${mark(t)}\n### ${label(t)} · ${t.title || '对话记录'}\n- ${t.experience || '轻量模式未做语义提炼，暂无可复用经验（待补充）。'}\n- 工具：${t.tools?.length ? t.tools.join('、') : '没有调用外部工具'}`).join('\n\n');
     const ruleLines = all.flatMap(({ t }) => (t.rules || []).map(r => `- ${label(t)}｜候选（请人工确认后再升级为固定规则）：${r}`));
+    const aiPrefLines = (syn?.preferences || []).map(p => `- **[${p.confidence || '中'}] ${p.text}**｜阶段归纳候选（需确认，尚未生效）`);
+    const ruleBody = [aiPrefLines.length ? `### AI 归纳的偏好候选（请确认后，把确认内容写入上方人工规则区）\n${aiPrefLines.join('\n')}` : '', ruleLines.join('\n')].filter(Boolean).join('\n\n');
     const todoLines = all.flatMap(({ t }) => (t.todos || []).map(r => `- [ ] ${label(t)}｜候选（未确认）：${r}`));
-    const bodies = { memory: mem, experience: exp, rules: ruleLines.join('\n'), todo: todoLines.length ? `### 自动提取的待办候选\n${todoLines.join('\n')}` : '' };
+    const threadLines = (syn?.openThreads || []).map(r => `- [ ] ${synWhen}｜AI阶段归纳线索（候选，未确认）：${r}`);
+    const todoBody = [threadLines.length ? `### AI 发现的未闭环线索（候选，不是命令）\n${threadLines.join('\n')}` : '', todoLines.length ? `### 自动提取的待办候选\n${todoLines.join('\n')}` : ''].filter(Boolean).join('\n\n');
+    const bodies = { memory: mem, experience: exp, rules: ruleBody, todo: todoBody };
     for (const id of ['memory', 'experience', 'rules', 'todo']) {
       const md = await this.readDoc(id);
       const next = this._replaceAutoRegion(md, id, bodies[id]);
@@ -248,6 +278,18 @@ export class GrowthStore {
     await this.refreshDigest(false);
     this.bump(); await this.persist();
     return fresh;
+  }
+  async saveSynthesis(synthesis) {
+    const run = this._saveChain.catch(() => {}).then(async () => {
+      const before = this.state.synthesis;
+      this.state.synthesis = synthesis;
+      try { await this._rebuildAuto(); }
+      catch (e) { this.state.synthesis = before; throw e; }
+      this.bump(); await this.persist();
+      return synthesis;
+    });
+    this._saveChain = run.catch(() => {});
+    return run;
   }
   async syncImport(docs, meta = {}) {
     if (!docs || typeof docs !== 'object') throw Object.assign(new Error('同步内容里没有档案。'), { status: 400 });

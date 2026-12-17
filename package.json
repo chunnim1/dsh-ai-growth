@@ -1,7 +1,7 @@
 {
   "name": "dsh-ai-growth",
-  "version": "0.2.3",
-  "description": "会成长的 AI：本地四册档案、轮次记忆、经验与待办沉淀，支持跨 Agent 同步。",
+  "version": "0.3.1",
+  "description": "会成长的 AI：本地四册档案；逐轮 AI 语义精炼、每四轮阶段整合、证据可追溯并按需召回的第二大脑，带透明用量与一键总开关。",
   "license": "MIT",
   "author": "chunnim1",
   "repository": {
@@ -13,7 +13,7 @@
     "url": "https://github.com/chunnim1/dsh-ai-growth/issues"
   },
   "keywords": ["deepseek-harness", "dsh-plugin", "memory", "markdown", "workflow"],
-  "main": "./index.v5.mjs",
+  "main": "./index.v6.mjs",
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs"
@@ -22,13 +22,13 @@
     "node": ">=22"
   },
   "exports": {
-    ".": "./index.v5.mjs",
+    ".": "./index.v6.mjs",
     "./client": "./client.js",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
-    "index.v5.mjs",
+    "index.v6.mjs",
     "client.js",
     "icon.svg",
     "host",
