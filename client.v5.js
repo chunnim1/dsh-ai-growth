@@ -1,6 +1,6 @@
 /* 会成长的 AI · Web client for DSH. The host owns all data and logic; this file only renders and calls the same-origin route. */
 window.__ModuleLoader__.load({
-  id: 'dsh-ai-growth',
+  id: '@local/dsh-ai-growth',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -136,7 +136,76 @@ window.__ModuleLoader__.load({
     function Toggle({ checked, onChange, label, disabled }) {
       return h('button', { type: 'button', role: 'switch', 'aria-checked': checked ? 'true' : 'false', 'aria-label': label, disabled, className: 'ag-toggle ' + (checked ? 'is-on' : ''), onClick: () => onChange(!checked) }, h('span', { className: 'ag-toggle-knob' }))
     }
-    function MdPanel({ id, meta, content, dirty, loading, editing, error, saving, onEdit, onCancel, onChange, onSave, onReload, onDownload, autoLedger, onCopyLedger, taskItems, feedbackStats, onFeedback, onTaskStatus }) {
+    function parseTodoMarkdown(raw) {
+      const pending = []; const completed = []; let auto = false
+      String(raw || '').split('\n').forEach((line, index) => {
+        // These are the exact markers emitted by host/doc.mjs. The AUTO block
+        // contains unconfirmed machine candidates, never the human checklist.
+        if (/<!--\s*AI-GROWTH:AUTO:TODO:START\s*-->/.test(line)) { auto = true; return }
+        if (/<!--\s*AI-GROWTH:AUTO:TODO:END\s*-->/.test(line)) { auto = false; return }
+        if (auto) return
+        const m = line.match(/^[-*+]\s+\[([ xX])\]\s+(.*\S)\s*$/)
+        if (!m) return
+        // Same zero-based line index contract as lib/checklist.mjs. The UI
+        // never sends one-based numbers over the API: doing so toggled the
+        // NEXT task and made undo silently miss its target.
+        const item = { line: index, text: m[2], checked: m[1].toLowerCase() === 'x' }
+        ;(item.checked ? completed : pending).push(item)
+      })
+      return { pending, completed }
+    }
+    function TodoChecklist({ meta, content, onResult, onToast }) {
+      const [busy, setBusy] = useState('')
+      const [draft, setDraft] = useState('')
+      const [error, setError] = useState('')
+      const [showDone, setShowDone] = useState(true)
+      const items = useMemo(() => parseTodoMarkdown(content), [content])
+      const total = items.pending.length + items.completed.length
+      const run = async (key, action, payload, message) => {
+        if (busy || !meta) return
+        setBusy(key); setError('')
+        try {
+          const v = await api(action, Object.assign({ expectedRev: meta.rev }, payload))
+          onResult(v)
+          if (message) onToast(message)
+          return true
+        } catch (e) { setError(e.message || String(e)); return false }
+        finally { setBusy('') }
+      }
+      const toggle = (item, checked) => run('line-' + item.line, 'toggleTodo', { line: item.line, checked },
+        checked ? '已完成：' + item.text.slice(0, 34) : '已恢复为待办：' + item.text.slice(0, 34))
+      const remove = (item) => run('del-' + item.line, 'deleteTodo', { line: item.line }, '已删除这条待办')
+      const add = async (e) => {
+        e.preventDefault()
+        if (!draft.trim()) return
+        const text = draft.trim()
+        const ok = await run('add', 'addTodo', { text }, '已添加待办：' + text.slice(0, 34))
+        if (ok) setDraft('')
+      }
+      return h('div', { className: 'ag-todo' },
+        h('div', { className: 'ag-todo-top' },
+          h('div', null,
+            h('div', { className: 'ag-todo-heading' }, items.pending.length ? '现在要做的' : total ? '待办全部完成' : '还没有待办', h('span', { className: 'ag-todo-count' }, items.pending.length + ' 项待办 · ' + items.completed.length + ' 项已完成')),
+            h('div', { className: 'ag-todo-progress', role: 'progressbar', 'aria-label': '待办完成进度', 'aria-valuemin': 0, 'aria-valuemax': total, 'aria-valuenow': items.completed.length }, h('span', { style: { width: total ? Math.round(items.completed.length / total * 100) + '%' : '0%' } })))),
+        error ? h('div', { className: 'ag-alert ag-todo-error', role: 'alert' }, h(Icon.info, 16), h('span', null, error), h('button', { type: 'button', className: 'ag-linkbtn', onClick: () => { setError(''); onToast('点右上角「重新载入」获取最新版本后可以继续勾选') } }, '知道了')) : null,
+        h('form', { className: 'ag-todo-add', onSubmit: add },
+          h('input', { className: 'ag-todo-input', value: draft, onChange: e => setDraft(e.target.value), maxLength: 400, placeholder: '添加一件事，按回车保存…', 'aria-label': '添加新的待办事项', disabled: Boolean(busy) }),
+          h('button', { type: 'submit', className: 'ag-todo-addbtn', disabled: Boolean(busy) || !draft.trim() }, '+ 添加')),
+        items.pending.length ? h('ul', { className: 'ag-todo-list', 'aria-label': '待办事项' }, items.pending.map(item => h('li', { className: 'ag-todo-item', key: item.line },
+          h('label', { className: 'ag-todo-label' },
+            h('input', { type: 'checkbox', className: 'ag-todo-check', checked: false, disabled: Boolean(busy), onChange: () => toggle(item, true), 'aria-label': '完成：' + item.text }),
+            h('span', { className: 'ag-todo-text' }, item.text)),
+          h('button', { type: 'button', className: 'ag-todo-del', disabled: Boolean(busy), onClick: () => remove(item), title: '删除这条待办', 'aria-label': '删除：' + item.text }, '×')))) : total ? h('div', { className: 'ag-todo-empty' }, h(Icon.check, 20), '这一件清单，清空了。') : h('div', { className: 'ag-todo-empty' }, '在上面写下一件要做的事。若是旧版纯文字档案，可点右上角「编辑档案」，把事项改为「- [ ] 内容」的复选框行。'),
+        items.completed.length ? h('div', { className: 'ag-todo-done' },
+          h('button', { type: 'button', className: 'ag-todo-done-toggle', 'aria-expanded': showDone ? 'true' : 'false', onClick: () => setShowDone(!showDone) }, h('span', null, '已完成 · ' + items.completed.length), h('span', { className: 'ag-todo-caret ' + (showDone ? 'open' : '') }, '⌄')),
+          showDone ? h('ul', { className: 'ag-todo-list ag-todo-done-list', 'aria-label': '已完成事项' }, items.completed.map(item => h('li', { className: 'ag-todo-item is-done', key: item.line },
+            h('label', { className: 'ag-todo-label' },
+              h('input', { type: 'checkbox', className: 'ag-todo-check', checked: true, disabled: Boolean(busy), onChange: () => toggle(item, false), 'aria-label': '恢复为待办：' + item.text }),
+              h('span', { className: 'ag-todo-text' }, item.text)),
+            h('button', { type: 'button', className: 'ag-todo-del', disabled: Boolean(busy), onClick: () => remove(item), title: '删除这条已办', 'aria-label': '删除：' + item.text }, '×')))) : null) : null,
+        h('p', { className: 'ag-todo-hint' }, '勾选即完成，自动保存并留旧版备份；取消勾选可恢复。'))
+    }
+    function MdPanel({ id, meta, content, dirty, loading, editing, error, saving, onEdit, onCancel, onChange, onSave, onReload, onDownload, autoLedger, onCopyLedger, taskItems, feedbackStats, onFeedback, onTaskStatus, onToast, onTodoResult }) {
       const canSave = dirty && !saving
       const lines = content ? content.split('\n').length : 0
       const [acting, setActing] = useState('')
@@ -175,24 +244,11 @@ window.__ModuleLoader__.load({
               : h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', onClick: onEdit, disabled: loading || saving }, h(Icon.edit, 15), '编辑档案')) : null))
         ,
         h('div', { className: 'ag-doc-meta' },
-          h('span', { className: 'ag-dot ' + (dirty ? 'amber' : 'green') }), dirty ? '有未保存的修改' : editing ? '编辑模式 · Ctrl / ⌘ + S 保存' : '只读预览 · 修改请点右上角「编辑档案」',
+          h('span', { className: 'ag-dot ' + (dirty ? 'amber' : 'green') }), dirty ? '有未保存的修改' : editing ? '编辑模式 · Ctrl / ⌘ + S 保存' : id === 'todo' ? '清单模式 · 勾选即完成，自动保存' : '只读预览 · 修改请点右上角「编辑档案」',
           h('span', { className: 'ag-sep' }), h('span', null, '上次更新 ', fmtTime(meta && meta.updatedAt)),
           h('span', { className: 'ag-sep' }), h('span', null, lines + ' 行'),
           h('span', { className: 'ag-grow' }),
           h('span', { className: 'ag-lockline' }, h(Icon.lock, 13), '仅存本机 · 每次写入先备份')),
-        id === 'todo' && tasks.length ? h('div', { className: 'ag-taskbox' },
-          h('div', { className: 'ag-taskbox-head' }, h('div', null, h('strong', null, '待办状态 · 你说了才算'), h('span', null, openTasks + ' 条未闭环 / 共 ' + tasks.length + ' 条候选')), h('span', { className: 'ag-mini-chip teal' }, '完成与不做会回传给下次阶段整合')),
-          h('div', { className: 'ag-taskbox-list' }, shownTasks.map(t => h('div', { className: 'ag-task-row ' + t.status, key: t.key },
-            h('span', { className: 'ag-task-status ' + t.status }, TASK_LABEL[t.status] || t.status),
-            h('div', { className: 'ag-task-copy' }, h('span', { className: 'ag-task-text' }, t.text), h('small', null, (t.source === 'synthesis' ? '阶段归纳线索' : t.source === 'feedback' ? '你标记过' : '单轮提炼候选') + (t.when ? ' · ' + fmtTime(t.when) : ''))),
-            h('div', { className: 'ag-task-actions' },
-              t.status === 'open' ? h(React.Fragment, null,
-                h('button', { type: 'button', className: 'ag-fb-btn active confirmed', disabled: acting === t.key, onClick: () => setTask(t, 'done'), title: '我确认这件事已做完' }, '完成'),
-                h('button', { type: 'button', className: 'ag-fb-btn', disabled: acting === t.key, onClick: () => setTask(t, 'dismissed'), title: '我决定不做了，不再列为未闭环事项' }, '不做'))
-                : h('button', { type: 'button', className: 'ag-fb-btn', disabled: acting === t.key, onClick: () => setTask(t, 'open'), title: '恢复为未闭环待办' }, '恢复待办'))))),
-          tasks.length > 6 ? h('button', { type: 'button', className: 'ag-linkbtn ag-morebtn', onClick: () => setShowAll(!showAll) }, showAll ? '收起，只看前 6 条' : '展开全部 ' + tasks.length + ' 条候选') : null,
-          h('p', { className: 'ag-taskbox-note' }, h(Icon.info, 13), '这里的状态只代表你的确认，不会把 AI 的建议升级成命令；标记完成后，该候选会从待办和下次阶段归纳的未闭环线索中移除。')
-        ) : null,
         autoLedger ? h('div', { className: 'ag-ledger' },
           h('div', { className: 'ag-ledger-head' }, h('div', { className: 'ag-ledger-title' }, h(Icon.spark, 16), '插件自动沉淀明细'), h('span', { className: 'ag-ledger-count' }, autoLedger.rounds + ' 轮 · ' + autoLedger.sessions + ' 个会话'), feedbackStats && (feedbackStats.confirmed + feedbackStats.wrong + feedbackStats.outdated + feedbackStats.forbidden > 0) ? h('span', { className: 'ag-feedback-summary' }, '你的纠正：有效 ' + (feedbackStats.confirmed || 0) + ' · 记错 ' + (feedbackStats.wrong || 0) + ' · 过时 ' + (feedbackStats.outdated || 0) + ' · 别用 ' + (feedbackStats.forbidden || 0)) : null, h('div', { className: 'ag-ledger-actions' }, allTurns.length > 8 ? h('button', { type: 'button', className: 'ag-linkbtn', onClick: () => setShowAll(!showAll) }, showAll ? '收起' : '展开全部 ' + allTurns.length + ' 轮') : null, h('button', { type: 'button', className: 'ag-linkbtn', onClick: onCopyLedger }, h(Icon.copy, 13), '复制明细'))),
           autoLedger.turns.length ? h('div', { className: 'ag-ledger-list ' + (showAll ? 'is-expanded' : '') }, shownTurns.map((t, i) => {
@@ -214,7 +270,7 @@ window.__ModuleLoader__.load({
           (editing ? h('div', { className: 'ag-editor-wrap' },
             h('textarea', { className: 'ag-editor', value: content, spellCheck: false, 'aria-label': '编辑 ' + (meta ? meta.title : '档案'), onChange: e => onChange(e.target.value), onKeyDown: e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty && !saving) onSave() } } }),
             h('div', { className: 'ag-editor-foot' }, h('span', null, 'Markdown 源码 · 修改保存在本机；旧版会自动留一份备份'), h('span', { className: 'ag-kbd' }, navigator.platform.indexOf('Mac') >= 0 ? '⌘' : 'Ctrl', ' + S 保存')))
-            : h('div', { className: 'ag-paper' }, h(MarkdownView, { text: content })))
+            : id === 'todo' ? h('div', { className: 'ag-paper ag-todo-paper' }, h(TodoChecklist, { meta, content, onResult: onTodoResult, onToast })) : h('div', { className: 'ag-paper' }, h(MarkdownView, { text: content })))
       )
     }
     function AutoLedgerCompute(status, id) {
@@ -312,7 +368,7 @@ window.__ModuleLoader__.load({
       useEffect(() => { setAuditDraft(String(status.settings.auditEvery || 10)) }, [status.settings.auditEvery])
       const update = async (patch, label) => {
         setBusy(label || 'settings'); setLocalErr(''); setLocalMsg('')
-        try { await api('updateSettings', { settings: patch }); await onRefresh() } catch (e) { setLocalErr(e.message) } finally { setBusy('') }
+        try { await api('updateSettings', { settings: patch }); await onRefresh(); window.dispatchEvent(new CustomEvent('dsh-ai-growth-sync')) } catch (e) { setLocalErr(e.message) } finally { setBusy('') }
       }
       const synthesize = async () => {
         setBusy('synth'); setLocalErr(''); setLocalMsg('')
@@ -446,7 +502,7 @@ window.__ModuleLoader__.load({
       const toggleMaster = async () => {
         if (!status || toggling) return
         setToggling(true); setDocErr('')
-        try { const s = await api('setEnabled', { enabled: !status.enabled }); setStatus(s); showToast(s.enabled ? '自动成长已开启：下一轮结束后约 10 秒开始整理' : '自动成长已关闭：已停止写入与规则注入') }
+        try { const s = await api('setEnabled', { enabled: !status.enabled }); setStatus(s); window.dispatchEvent(new CustomEvent('dsh-ai-growth-sync')); showToast(s.enabled ? '自动成长已开启：下一轮结束后约 10 秒开始整理' : '自动成长已关闭：已停止写入与规则注入') }
         catch (e) { setStatusErr(e.message) } finally { setToggling(false) }
       }
       const switchTab = (id) => {
@@ -537,9 +593,9 @@ window.__ModuleLoader__.load({
             h('span', { className: 'ag-tab-no' }, t.no),
             h('span', { className: 'ag-tab-text' }, h('strong', null, t.label), h('small', null, t.hint)),
             t.id === 'memory' || t.id === 'experience' ? (stats.totalTurns ? h('span', { className: 'ag-tab-badge' }, fmtCount(stats.totalTurns)) : null) : t.id === 'sync' && s.sync.batches ? h('span', { className: 'ag-tab-badge' }, s.sync.batches) : null))),
-        tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger, taskItems: s.taskItems || [], feedbackStats: s.feedbackStats || {}, onFeedback: sendFeedback, onTaskStatus: setTaskStatus }),
+      tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger, taskItems: s.taskItems || [], feedbackStats: s.feedbackStats || {}, onFeedback: sendFeedback, onTaskStatus: setTaskStatus, onToast: showToast, onTodoResult: v => { setDoc(d => Object.assign({}, d, { meta: v.meta || d.meta, content: v.content ?? d.content })); setDirty(false); setDocErr(''); refreshStatus() } }),
         h(SettingsPanel, { status: s, onRefresh: refreshStatus }),
-        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.4.0 · 四册与备份都在本机 · 纠正、反馈与抽检可追溯'), h('span', null, '记忆是参考，不是命令；AI 归纳的偏好先当候选，正式规则由你确认。')),
+        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.5.0 · 四册与备份都在本机 · 可勾选待办、输入条双开关'), h('span', null, '记忆是参考，不是命令；AI 归纳的偏好先当候选，正式规则由你确认。')),
         h(Toast, { text: toast })
       )
     }
@@ -709,10 +765,137 @@ window.__ModuleLoader__.load({
 @keyframes agtoast { from { opacity:0; transform:translate(-50%,8px); } to { opacity:1; transform:translate(-50%,0); } }
 @media (prefers-color-scheme:dark) { .ag-audit-details summary,.ag-audit-ok { color:#6ee7d6; } }
 @media (prefers-color-scheme:dark) { .ag-md-h3 { color:#5eead4; } .ag-title-tag,.ag-cost-pill,.ag-tab.active .ag-tab-text strong,.ag-btn-primary-soft,.ag-ledger-title,.ag-linkbtn,.ag-kicker { color:#6ee7d6; } .ag-tab.active .ag-tab-no { color:#6ee7d6; } .ag-mini-chip.amber { color:#fbbf24; } .ag-max-hint { color:#fbbf24; } .ag-hero-eyebrow { color:#6ee7d6; } .ag-hero.is-on .ag-hero-state { color:#6ee7d6; } .ag-job-live.done { color:#6ee7d6; } .ag-mini-chip.teal { color:#6ee7d6; } .ag-pill.soft { color:#6ee7d6; } }
+/* Five module accents: each chapter has its own colour so navigation is scannable at a glance. */
+.ag-tab:nth-child(1) { --tab:#0ea5a0; --tab-rgb:14,165,160; --tab-ink:#0f766e; }
+.ag-tab:nth-child(2) { --tab:#3b82f6; --tab-rgb:59,130,246; --tab-ink:#1d4ed8; }
+.ag-tab:nth-child(3) { --tab:#8b5cf6; --tab-rgb:139,92,246; --tab-ink:#6d28d9; }
+.ag-tab:nth-child(4) { --tab:#f59e0b; --tab-rgb:245,158,11; --tab-ink:#b45309; }
+.ag-tab:nth-child(5) { --tab:#ec4899; --tab-rgb:236,72,153; --tab-ink:#be185d; }
+.ag-tab { background:rgba(var(--tab-rgb),.075); border-color:rgba(var(--tab-rgb),.18); }
+.ag-tab .ag-tab-no { color:var(--tab-ink); background:rgba(var(--tab-rgb),.16); box-shadow:inset 0 0 0 1px rgba(var(--tab-rgb),.18); font-weight:800; }
+.ag-tab .ag-tab-text strong { color:var(--tab-ink); font-weight:720; }
+.ag-tab .ag-tab-text small { color:color-mix(in srgb,var(--tab-ink) 55%,var(--dsw-alias-label-secondary,#64748b)); }
+.ag-tab:hover { background:rgba(var(--tab-rgb),.14); border-color:rgba(var(--tab-rgb),.38); }
+.ag-tab.active { background:linear-gradient(135deg,rgba(var(--tab-rgb),.29),rgba(var(--tab-rgb),.10) 68%,var(--dsw-alias-bg-layer-1,#fff)); border-color:rgba(var(--tab-rgb),.7); box-shadow:0 4px 14px rgba(var(--tab-rgb),.19),inset 0 0 0 1px rgba(var(--tab-rgb),.13); }
+.ag-tab.active .ag-tab-no { color:#fff; background:var(--tab); box-shadow:0 3px 9px rgba(var(--tab-rgb),.36); }
+.ag-tab.active .ag-tab-text strong { color:var(--tab-ink); font-weight:760; }
+.ag-tab-badge { background:rgba(var(--tab-rgb),.17); color:var(--tab-ink); }
+.ag-tab:focus-visible { outline:2px solid var(--tab); outline-offset:2px; }
+.ag-dark .ag-tab:nth-child(1) { --tab-ink:#5eead4; } .ag-dark .ag-tab:nth-child(2) { --tab-ink:#93c5fd; } .ag-dark .ag-tab:nth-child(3) { --tab-ink:#c4b5fd; } .ag-dark .ag-tab:nth-child(4) { --tab-ink:#fcd34d; } .ag-dark .ag-tab:nth-child(5) { --tab-ink:#f9a8d4; }
+/* Todo: a calm, native checklist. Markdown is still available through Edit archive. */
+.ag-paper.ag-todo-paper { padding:20px 24px 22px; }
+.ag-todo { max-width:880px; margin:0 auto; color:var(--dsw-alias-label-primary,#17212b); }
+.ag-todo-top { margin-bottom:13px; }
+.ag-todo-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 11px; font-size:16px; font-weight:720; letter-spacing:.01em; }
+.ag-todo-count { font-size:11px; font-weight:500; color:var(--dsw-alias-label-secondary,#64748b); letter-spacing:0; }
+.ag-todo-progress { height:5px; border-radius:99px; margin-top:9px; overflow:hidden; background:color-mix(in srgb,var(--dsw-alias-border-l1,#e2e8f0) 80%,transparent); }
+.ag-todo-progress > span { display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,#0ea5a0,#22c55e); transition:width .22s ease; }
+.ag-todo-add { display:flex; align-items:center; gap:8px; margin:0 0 12px; }
+.ag-todo-input { flex:1; min-width:0; height:38px; padding:0 12px; border-radius:10px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); background:var(--dsw-alias-bg-base,#fbfcfe); color:var(--dsw-alias-label-primary,#17212b); font:inherit; font-size:13px; outline:none; transition:border-color .15s,box-shadow .15s; }
+.ag-todo-input::placeholder { color:var(--dsw-alias-label-secondary,#64748b); opacity:.8; }
+.ag-todo-input:focus { border-color:#0ea5a0; box-shadow:0 0 0 3px rgba(14,165,160,.14); }
+.ag-todo-addbtn { flex:none; height:38px; padding:0 15px; border-radius:10px; border:1px solid rgba(14,165,160,.32); background:rgba(14,165,160,.11); color:#0b7c76; font:inherit; font-size:12.5px; font-weight:650; cursor:pointer; transition:background .15s,transform .1s; }
+.ag-todo-addbtn:hover:not(:disabled) { background:rgba(14,165,160,.19); } .ag-todo-addbtn:active:not(:disabled) { transform:translateY(1px); }
+.ag-todo-addbtn:disabled { opacity:.42; cursor:default; }
+.ag-todo-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:5px; }
+.ag-todo-item { display:flex; align-items:flex-start; gap:5px; padding:3px 6px 3px 5px; border-radius:9px; border:1px solid transparent; transition:background .15s,border-color .15s; }
+.ag-todo-item:hover, .ag-todo-item:focus-within { background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,#f1f5f9) 72%,transparent); border-color:var(--dsw-alias-border-l1,#e2e8f0); }
+.ag-todo-label { flex:1; min-width:0; display:flex; align-items:flex-start; gap:11px; padding:4px 0; cursor:pointer; }
+.ag-todo-check { appearance:none; -webkit-appearance:none; flex:none; position:relative; width:19px; height:19px; margin:2px 0 0; border-radius:6px; border:1.7px solid var(--dsw-alias-border-l2,#94a3b8); background:var(--dsw-alias-bg-layer-1,#fff); cursor:pointer; transition:border-color .15s,background .15s,box-shadow .15s; }
+.ag-todo-check:hover:not(:disabled) { border-color:#0ea5a0; box-shadow:0 0 0 3px rgba(14,165,160,.11); }
+.ag-todo-check:focus-visible { outline:2px solid #0ea5a0; outline-offset:2px; }
+.ag-todo-check:checked { background:#0ea5a0; border-color:#0ea5a0; }
+.ag-todo-check:checked::after { content:''; position:absolute; left:5px; top:1.5px; width:6px; height:10px; border:solid #fff; border-width:0 2px 2px 0; transform:rotate(45deg); }
+.ag-todo-check:disabled { cursor:wait; opacity:.58; }
+.ag-todo-text { min-width:0; font-size:13.5px; line-height:1.75; overflow-wrap:anywhere; }
+.ag-todo-del { flex:none; width:26px; height:26px; margin-top:1px; border:0; border-radius:7px; background:transparent; color:var(--dsw-alias-label-secondary,#64748b); font:inherit; font-size:18px; line-height:1; cursor:pointer; opacity:.28; transition:opacity .15s,background .15s,color .15s; }
+.ag-todo-item:hover .ag-todo-del, .ag-todo-item:focus-within .ag-todo-del { opacity:.86; }
+.ag-todo-del:hover:not(:disabled) { color:#dc2626; background:rgba(220,38,38,.09); } .ag-todo-del:disabled { cursor:wait; opacity:.25; }
+.ag-todo-item.is-done .ag-todo-text { color:var(--dsw-alias-label-secondary,#64748b); text-decoration:line-through; text-decoration-thickness:1px; text-decoration-color:color-mix(in srgb,var(--dsw-alias-label-secondary,#64748b) 60%,transparent); }
+.ag-todo-empty { display:flex; align-items:center; gap:8px; padding:16px 10px; color:var(--dsw-alias-label-secondary,#64748b); font-size:12.5px; }
+.ag-todo-done { margin-top:17px; padding-top:11px; border-top:1px dashed var(--dsw-alias-border-l1,#e2e8f0); }
+.ag-todo-done-toggle { width:100%; display:flex; align-items:center; justify-content:space-between; padding:4px 5px 8px; border:0; background:transparent; color:var(--dsw-alias-label-secondary,#64748b); font:inherit; font-size:11.5px; font-weight:650; text-align:left; cursor:pointer; border-radius:6px; }
+.ag-todo-done-toggle:hover { color:var(--dsw-alias-label-primary,#17212b); }
+.ag-todo-caret { display:inline-block; font-size:14px; line-height:1; transform:rotate(-90deg); transition:transform .15s; } .ag-todo-caret.open { transform:rotate(0deg); }
+.ag-todo-hint { margin:11px 0 0; font-size:10.5px; line-height:1.65; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-todo-error { margin:0 0 12px; }
+.ag-dark .ag-todo-addbtn { color:#5eead4; background:rgba(45,212,191,.13); border-color:rgba(45,212,191,.34); } .ag-dark .ag-todo-addbtn:hover:not(:disabled) { background:rgba(45,212,191,.21); }
+/* Compact composer capsule: two one-click controls right beside the input tools. */
+.ag-mini { --mini:#0ea5a0; --mini-rgb:14,165,160; --mini-ink:#0f766e; position:relative; display:inline-flex; align-items:center; gap:1px; flex:none; height:30px; padding:2px; margin:0 1px; border-radius:999px; border:1px solid rgba(14,165,160,.28); background:linear-gradient(135deg,rgba(14,165,160,.14),rgba(139,92,246,.10)); box-shadow:0 1px 4px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.25); vertical-align:middle; }
+.ag-mini-btn { height:24px; display:inline-flex; align-items:center; gap:5px; padding:0 8px; margin:0; border:0; border-radius:999px; background:transparent; color:var(--dsw-alias-label-secondary,#64748b); font:inherit; font-size:11px; line-height:1; font-weight:650; white-space:nowrap; cursor:pointer; transition:background .15s,color .15s,opacity .15s,box-shadow .15s; }
+.ag-mini-btn[data-kind="master"] { color:#0f766e; } .ag-mini-btn[data-kind="refine"] { color:#6d28d9; }
+.ag-mini-btn:hover:not(:disabled) { background:rgba(255,255,255,.55); color:#0f766e; } .ag-mini-btn[data-kind="refine"]:hover:not(:disabled) { color:#6d28d9; background:rgba(139,92,246,.13); }
+.ag-mini-btn:focus-visible { outline:2px solid #0ea5a0; outline-offset:1px; }
+.ag-mini-btn:disabled { cursor:not-allowed; } .ag-mini-btn[data-kind="refine"]:disabled { opacity:.38; }
+.ag-mini-btn.is-on { font-weight:750; } .ag-mini-dot { width:6px; height:6px; border-radius:50%; flex:none; background:currentColor; opacity:.32; }
+.ag-mini-btn.is-on[data-kind="master"] .ag-mini-dot { background:#10b981; opacity:1; box-shadow:0 0 6px rgba(16,185,129,.7); }
+.ag-mini-btn.is-on[data-kind="refine"] .ag-mini-dot { background:#8b5cf6; opacity:1; box-shadow:0 0 6px rgba(139,92,246,.7); }
+.ag-mini-loading { padding:0 9px; font-size:11px; color:var(--dsw-alias-label-secondary,#64748b); white-space:nowrap; }
+.ag-mini-note { position:absolute; left:50%; bottom:calc(100% + 8px); transform:translateX(-50%); z-index:70; max-width:280px; padding:6px 10px; border-radius:8px; background:#16232b; color:#f0fdfa; font-size:11px; line-height:1.5; white-space:nowrap; box-shadow:0 5px 18px rgba(0,0,0,.24); pointer-events:none; }
+.ag-mini-note.is-error { background:#7f1d1d; color:#fff; }
+.ag-dark .ag-mini-btn[data-kind="master"] { color:#5eead4; } .ag-dark .ag-mini-btn[data-kind="refine"] { color:#c4b5fd; }
 @container (max-width:980px) { .ag-hero { grid-template-columns:auto minmax(0,1fr); } .ag-master { grid-column:1 / -1; justify-self:start; } .ag-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .ag-tabs { flex-wrap:wrap; } .ag-tab { flex:1 1 160px; } .ag-step-line { display:none; } .ag-sync-flow { gap:9px 14px; } }
 @container (max-width:640px) { .ag-root { padding:16px 14px 26px; } .ag-header { flex-wrap:wrap; } .ag-title { font-size:20px; } .ag-tagline { font-size:12px; } .ag-hero { padding:18px 16px 15px; gap:12px; border-radius:16px; } .ag-hero-icon { width:44px; height:44px; border-radius:13px; } .ag-hero-copy h2 { font-size:19px; } .ag-hero-copy p { font-size:12px; } .ag-master { justify-self:stretch; justify-content:space-between; } .ag-stats { gap:7px; } .ag-stat { padding:10px 11px; } .ag-stat-value { font-size:21px; } .ag-panel-head { padding:14px 14px 11px; } .ag-doc-meta { padding:7px 14px; } .ag-paper { padding:15px 15px 20px; max-height:none; } .ag-panel-actions { justify-content:flex-start; } .ag-ledger { padding:10px 14px 11px; } .ag-setting-row { gap:12px; } .ag-sync-grid { padding:12px 13px 14px; } .ag-sync-flow { padding:11px 14px; } .ag-panel-head > .ag-pill { margin-left:2px; } }
 @media (prefers-reduced-motion:reduce) { .ag-root * { animation-duration:.01ms !important; transition-duration:.01ms !important; scroll-behavior:auto !important; } }
 `
+    function MiniControls() {
+      const [status, setStatus] = useState(null)
+      const [busy, setBusy] = useState('')
+      const [note, setNote] = useState({ text: '', error: false })
+      const timer = useRef(null)
+      const alive = useRef(true)
+      const say = useCallback((text, error) => {
+        if (timer.current) clearTimeout(timer.current)
+        setNote({ text, error: Boolean(error) })
+        timer.current = setTimeout(() => { if (alive.current) setNote({ text: '', error: false }) }, error ? 6000 : 3400)
+      }, [])
+      const load = useCallback(async (quiet) => {
+        try { const v = await api('status'); if (alive.current) { setStatus(v); if (!quiet) setNote({ text: '', error: false }) } }
+        catch (e) { if (alive.current && !status) say('读不到第二大脑状态，点一下重试', true) }
+      }, [say])
+      useEffect(() => {
+        alive.current = true
+        load(false)
+        const sync = () => { load(true) }
+        window.addEventListener('dsh-ai-growth-sync', sync)
+        return () => { alive.current = false; window.removeEventListener('dsh-ai-growth-sync', sync); if (timer.current) clearTimeout(timer.current) }
+      }, [load])
+      if (!status) return h('div', { className: 'ag-mini', role: 'group', 'aria-label': '第二大脑快捷开关' }, h('button', { type: 'button', className: 'ag-mini-btn', onClick: () => load(false), title: '读取第二大脑状态' }, h('span', { className: 'ag-mini-dot' }), note.text ? '成长离线 · 重试' : '第二大脑…'))
+      const masterOn = Boolean(status.enabled)
+      const refineOn = Boolean(status.settings && status.settings.autoRefine)
+      const toggle = async (kind) => {
+        if (busy || !status) return
+        setBusy(kind); setNote({ text: '', error: false })
+        try {
+          if (kind === 'master') {
+            const next = await api('setEnabled', { enabled: !masterOn })
+            setStatus(next)
+            say(next.enabled ? (next.settings && next.settings.autoRefine ? '总结已开启：约 10 秒后自动精炼并归档' : '总结已开启：约 10 秒后自动归档') : '总结已关闭：不记录、不注入、不调用模型')
+          } else {
+            if (!masterOn) return
+            const next = !refineOn
+            const patch = { autoRefine: next }
+            if (next && (!status.settings.provider || !status.settings.model)) {
+              const catalog = await api('models')
+              const first = (catalog.models || [])[0]
+              if (!first) throw new Error('还没有可用的已登录模型，请先到第二大脑设置里选择')
+              patch.provider = first.provider; patch.model = first.model
+            }
+            await api('updateSettings', { settings: patch })
+            const fresh = await api('status')
+            setStatus(fresh)
+            say(next ? '精炼已开启：会理解每轮，并定期把经验串起来' : '精炼已关闭：继续本地留档，停止云端整理')
+          }
+          window.dispatchEvent(new CustomEvent('dsh-ai-growth-sync'))
+        } catch (e) { say(e.message || String(e), true) }
+        finally { if (alive.current) setBusy('') }
+      }
+      const noteNode = note.text ? h('span', { className: 'ag-mini-note ' + (note.error ? 'is-error' : ''), role: note.error ? 'alert' : 'status' }, note.text) : null
+      return h('div', { className: 'ag-mini', role: 'group', 'aria-label': '第二大脑快捷开关', 'aria-busy': busy ? 'true' : 'false' },
+        noteNode,
+        h('button', { type: 'button', className: 'ag-mini-btn ' + (masterOn ? 'is-on' : ''), 'data-kind': 'master', 'aria-pressed': masterOn ? 'true' : 'false', 'aria-label': (masterOn ? '总结已开启，点击关闭' : '总结已关闭，点击开启'), disabled: Boolean(busy), onClick: () => toggle('master'), title: masterOn ? '总结已开启：自动记录并在每轮后约 10 秒整理；点一下关闭' : '总结已关闭：点一下开启自动记录、规则注入与约 10 秒后的自动整理' }, h('span', { className: 'ag-mini-dot' }), h('span', null, busy === 'master' ? '切换中…' : masterOn ? '总结已开' : '开总结')),
+        h('button', { type: 'button', className: 'ag-mini-btn ' + (refineOn && masterOn ? 'is-on' : ''), 'data-kind': 'refine', 'aria-pressed': refineOn ? 'true' : 'false', 'aria-label': refineOn && masterOn ? '精炼已开启，点击关闭' : '精炼未运行，点击开启', disabled: Boolean(busy) || !masterOn, onClick: () => toggle('refine'), title: !masterOn ? (refineOn ? '总结关闭时精炼不会运行；先打开总结即可恢复' : '先打开总结，精炼才会运行') : refineOn ? '精炼与阶段整合已开启：点一下只关闭 AI 整理，基础留档继续' : '精炼未开启：点一下让 AI 理解每轮，并每 4 轮整合经验' }, h('span', { className: 'ag-mini-dot' }), h('span', null, busy === 'refine' ? '切换中…' : refineOn ? (masterOn ? '精炼已开' : '精炼待命') : '开精炼')))
+    }
     const PanelIcon = (props) => svg(18, [h('path', { key: 'a', d: 'M12 22v-7' }), h('path', { key: 'b', d: 'M7 15c-3 0-5-2-5-5 0-1.8 1-3.3 2.5-4C5 5 6 4 6 3c1.8 0 3.4.7 4.5 2 1.1-1.3 2.7-2 4.5-2 0 1 1 2 1.5 3C18 6.7 19 8.2 19 10c0 3-2 5-5 5' }), h('path', { key: 'c', d: 'M12 15c0-3 2-5 5-5' }), h('path', { key: 'd', d: 'M12 15c0-2-1.5-4-4-4' })], props)
     return {
       inject: ['slots', 'locale'],
@@ -721,6 +904,7 @@ window.__ModuleLoader__.load({
         const boundT = ctx.locale.bind(NS)
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, GrowthPanel))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 34, label: () => boundT('sidebarLabel'), locale: NS }, PanelIcon))
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({ name: 'conversation.input.left', id: 'dsh-ai-growth-mini', order: 70, locale: NS }, MiniControls))
       },
     }
   },

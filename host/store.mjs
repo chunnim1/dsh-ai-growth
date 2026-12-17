@@ -113,6 +113,9 @@ export class GrowthStore {
     return this;
   }
   async defaultDoc(meta) {
+    if (meta.id === 'todo') {
+      return `# ${meta.title}\n\n> ${meta.subtitle}\n\n## 现在要做的\n\n<!-- 直接用插件顶部的输入框添加事项；也可点「编辑档案」，按「- [ ] 要做的事」一行一件。 -->\n\n> 每轮自动发现的待办候选只记在下方自动区，不会混进你的清单。旧版纯文字待办请把要做的事改写为 \`- [ ] 内容\` 的复选框行。\n`;
+    }
     return `# ${meta.title}\n\n> ${meta.subtitle}\n\n这份档案还在等待第一次整合。开启右上角总开关后，每轮对话约 10 秒后会自动在这里沉淀。\n`;
   }
   async readDoc(id) {

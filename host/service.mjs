@@ -9,6 +9,7 @@ import { sensitivityScan } from '../lib/privacy.mjs?v=20261218c';
 import { retrieve, rankPatterns } from '../lib/retrieval.mjs?v=20261218c';
 import { buildAuditPrompt, parseAudit } from '../lib/audit.mjs?v=20261218c';
 import { FEEDBACK, SUPPRESSED, isSuppressed, freshnessFor, taskStatus, feedbackStats } from '../lib/memory.mjs?v=20261218c';
+import { parseChecklist, setChecklistItem, addChecklistItem, removeChecklistItem } from '../lib/checklist.mjs?v=20261218a';
 
 const MAX_EVENTS = 20000;
 const BACKOFF = new Map();
@@ -394,6 +395,32 @@ export class GrowthService {
     const sm = await this.store.writeDoc(id, content, 'manual-save', { expectedRev });
     return { meta: sm };
   }
+  async _saveChecklist(next, expectedRev) {
+    const sm = await this.store.writeDoc('todo', next, 'checklist', { expectedRev });
+    const content = await this.store.readDoc('todo');
+    return { meta: sm, content, checklist: parseChecklist(content) };
+  }
+  async toggleTodo({ line, checked, expectedRev }) {
+    const content = await this.store.readDoc('todo');
+    const meta = this.store.state.docs.todo;
+    if (Number(expectedRev) !== Number(meta.rev)) throw bad(`这份档案刚被其他操作更新过（现在 r${meta.rev}）。请先重新载入，避免覆盖人工修改。`, 409);
+    const next = setChecklistItem(content, line, Boolean(checked));
+    return this._saveChecklist(next, expectedRev);
+  }
+  async addTodo({ text, expectedRev }) {
+    const content = await this.store.readDoc('todo');
+    const meta = this.store.state.docs.todo;
+    if (Number(expectedRev) !== Number(meta.rev)) throw bad(`这份档案刚被其他操作更新过（现在 r${meta.rev}）。请先重新载入，避免覆盖人工修改。`, 409);
+    const next = addChecklistItem(content, text);
+    return this._saveChecklist(next, expectedRev);
+  }
+  async deleteTodo({ line, expectedRev }) {
+    const content = await this.store.readDoc('todo');
+    const meta = this.store.state.docs.todo;
+    if (Number(expectedRev) !== Number(meta.rev)) throw bad(`这份档案刚被其他操作更新过（现在 r${meta.rev}）。请先重新载入，避免覆盖人工修改。`, 409);
+    const next = removeChecklistItem(content, line);
+    return this._saveChecklist(next, expectedRev);
+  }
   async listModels() {
     const llm = this.ctx.get?.('llm');
     if (!llm) return [];
@@ -562,6 +589,9 @@ export class GrowthService {
       case 'status': return this.publicStatus();
       case 'getDoc': return this.getDoc(String(payload.id || ''));
       case 'saveDoc': return this.saveDoc(payload);
+      case 'toggleTodo': return this.toggleTodo(payload);
+      case 'addTodo': return this.addTodo(payload);
+      case 'deleteTodo': return this.deleteTodo(payload);
       case 'setEnabled': return this.setEnabled(payload.enabled);
       case 'updateSettings': return this.updateSettings(payload.settings || {});
       case 'models': return { models: await this.listModels() };
