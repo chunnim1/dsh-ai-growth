@@ -1,0 +1,10 @@
+node_modules/
+*.tgz
+.DS_Store
+Thumbs.db
+# Personal runtime data must never be committed.
+data/
+docs/
+reports/
+.env
+.env.*

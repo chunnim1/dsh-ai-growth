@@ -1,0 +1,611 @@
+/* 会成长的 AI · Web client for DSH. The host owns all data and logic; this file only renders and calls the same-origin route. */
+window.__ModuleLoader__.load({
+  id: '@local/dsh-ai-growth',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useCallback, useEffect, useMemo, useRef, useState } = React
+    const PANEL_ID = 'dsh-ai-growth'
+    const API = 'api/dsh-ai-growth'
+    const NS = 'dsh-ai-growth'
+    // DSH's global SVG rules can stretch bare icons to their container. Inline dimensions win over those rules.
+    // Icons are rendered as h(Icon.lock, 13): React passes the number as props, so accept both that and {size}.
+    const svg = (size, children, extra) => { const px = typeof size === 'number' ? size : (Number(size && size.size) || 20); return h('svg', Object.assign({ width: px, height: px, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', style: { width: px + 'px', height: px + 'px', flex: 'none', display: 'inline-block' } }, extra || {}), children) }
+    const Icon = {
+      sprout: (s) => svg(s, [h('path', { key: 'a', d: 'M12 22v-7' }), h('path', { key: 'b', d: 'M7 15c-3 0-5-2-5-5 0-1.8 1-3.3 2.5-4C5 5 6 4 6 3c1.8 0 3.4.7 4.5 2 1.1-1.3 2.7-2 4.5-2 0 1 1 2 1.5 3C18 6.7 19 8.2 19 10c0 3-2 5-5 5' }), h('path', { key: 'c', d: 'M12 15c0-3 2-5 5-5' }), h('path', { key: 'd', d: 'M12 15c0-2-1.5-4-4-4' })]),
+      power: (s) => svg(s, [h('path', { key: 'a', d: 'M12 2v10' }), h('path', { key: 'b', d: 'M18.4 6.6a9 9 0 1 1-12.77.04' })]),
+      copy: (s) => svg(s, [h('rect', { key: 'a', x: 9, y: 9, width: 11, height: 11, rx: 2 }), h('path', { key: 'b', d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' })]),
+      download: (s) => svg(s, [h('path', { key: 'a', d: 'M12 3v12' }), h('path', { key: 'b', d: 'm7 10 5 5 5-5' }), h('path', { key: 'c', d: 'M4 21h16' })]),
+      edit: (s) => svg(s, [h('path', { key: 'a', d: 'M12 20h9' }), h('path', { key: 'b', d: 'M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z' })]),
+      eye: (s) => svg(s, [h('path', { key: 'a', d: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z' }), h('circle', { key: 'b', cx: 12, cy: 12, r: 3 })]),
+      refresh: (s) => svg(s, [h('path', { key: 'a', d: 'M21 12a9 9 0 0 1-15 6.7L3 16' }), h('path', { key: 'b', d: 'M3 12a9 9 0 0 1 15-6.7L21 8' }), h('path', { key: 'c', d: 'M21 3v5h-5' }), h('path', { key: 'd', d: 'M3 21v-5h5' })]),
+      save: (s) => svg(s, [h('path', { key: 'a', d: 'M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z' }), h('path', { key: 'b', d: 'M7 3v6h9V3' }), h('path', { key: 'c', d: 'M7 21v-7h10v7' })]),
+      lock: (s) => svg(s, [h('rect', { key: 'a', x: 4, y: 11, width: 16, height: 10, rx: 2 }), h('path', { key: 'b', d: 'M8 11V7a4 4 0 0 1 8 0v4' })]),
+      spark: (s) => svg(s, [h('path', { key: 'a', d: 'm12 3 2.1 5.9L20 11l-5.9 2.1L12 19l-2.1-5.9L4 11l5.9-2.1Z' }), h('path', { key: 'b', d: 'M19 3v4M21 5h-4' })]),
+      check: (s) => svg(s, [h('path', { key: 'a', d: 'm4 12 5 5L20 6' })]),
+      arrow: (s) => svg(s, [h('path', { key: 'a', d: 'M5 12h14M13 6l6 6-6 6' })]),
+      clock: (s) => svg(s, [h('circle', { key: 'a', cx: 12, cy: 12, r: 9 }), h('path', { key: 'b', d: 'M12 7v5l3 2' })]),
+      info: (s) => svg(s, [h('circle', { key: 'a', cx: 12, cy: 12, r: 9 }), h('path', { key: 'b', d: 'M12 11v6M12 7.5v.01' })]),
+    }
+    const TABS = [
+      { id: 'todo', no: '01', label: '待办清单', hint: '现在最该做的事' },
+      { id: 'rules', no: '02', label: '对话规则', hint: 'AI 与我的协作约定' },
+      { id: 'memory', no: '03', label: '对话记忆', hint: '聊过、装过、不能动' },
+      { id: 'experience', no: '04', label: '对话经验', hint: '越用越懂你' },
+      { id: 'sync', no: '05', label: '同步经验', hint: '把其他 Agent 接进来' },
+    ]
+    const DOC_IDS = ['rules', 'memory', 'experience', 'todo']
+    const fmtTime = (t) => t ? new Date(t).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'
+    const fmtClock = (t) => t ? new Date(t).toLocaleTimeString('zh-CN', { hour12: false }) : '—'
+    const fmtCount = (n) => Number(n || 0).toLocaleString('zh-CN')
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms))
+    async function api(action, payload) {
+      let lastErr
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, cache: 'no-store', body: JSON.stringify(Object.assign({ action }, payload || {})) })
+          let json
+          try { json = await res.json() } catch { throw new Error('服务返回了无法识别的内容（HTTP ' + res.status + '）') }
+          if (!res.ok || !json.ok) { const e = new Error(json?.error?.message || ('操作失败（HTTP ' + res.status + '）')); e.status = res.status; e.code = json?.error?.code; throw e }
+          return json.value
+        } catch (e) { lastErr = e; if (e.status && e.status < 500) throw e; if (attempt === 0) await sleep(350) }
+      }
+      throw lastErr
+    }
+    async function copyText(text) {
+      try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true } } catch {}
+      try {
+        const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select()
+        const ok = document.execCommand('copy'); document.body.removeChild(ta); return ok
+      } catch { return false }
+    }
+    function downloadText(filename, text, mime) {
+      const blob = new Blob([text], { type: (mime || 'text/markdown') + ';charset=utf-8' })
+      const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 3000)
+    }
+    function inline(text, keyBase) {
+      const out = []; const s = String(text || '')
+      const rx = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|#)[^)]+\))/g
+      let last = 0, m, k = 0
+      while ((m = rx.exec(s))) {
+        if (m.index > last) out.push(s.slice(last, m.index))
+        const tok = m[0]
+        if (tok.startsWith('**')) out.push(h('strong', { key: keyBase + 'i' + (k++) }, tok.slice(2, -2)))
+        else if (tok.startsWith('`')) out.push(h('code', { key: keyBase + 'i' + (k++), className: 'ag-inline-code' }, tok.slice(1, -1)))
+        else { const mm = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/); out.push(h('a', { key: keyBase + 'i' + (k++), href: mm[2], target: '_blank', rel: 'noopener noreferrer' }, mm[1])) }
+        last = m.index + tok.length
+      }
+      if (last < s.length) out.push(s.slice(last))
+      return out.length ? out : ['']
+    }
+    function splitRow(line) { return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(x => x.trim()) }
+    function MarkdownView({ text }) {
+      const nodes = useMemo(() => {
+        let src = String(text || '').replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '')
+        src = src.replace(/^---\s*\n[\s\S]*?\n---\s*(?:\n|$)/, '')
+        const lines = src.split('\n'); const out = []; let i = 0, key = 0
+        const isBlockStart = (s) => /^(#{1,6})\s|^```|^>\s?|^\s*([-*+]|\d+\.)\s+|^\|.*\|\s*$|^(-{3,}|\*{3,})\s*$/.test(s)
+        while (i < lines.length) {
+          const line = lines[i]
+          if (!line.trim()) { i++; continue }
+          let m
+          if ((m = line.match(/^(#{1,6})\s+(.*)$/))) { const lv = Math.min(4, m[1].length); out.push(h('h' + lv, { key: key++, className: 'ag-md-h ag-md-h' + lv }, inline(m[2], key))); i++; continue }
+          if (/^```/.test(line)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; out.push(h('pre', { key: key++, className: 'ag-md-pre' }, h('code', null, buf.join('\n')))); continue }
+          if (/^(-{3,}|\*{3,})\s*$/.test(line)) { out.push(h('hr', { key: key++, className: 'ag-md-hr' })); i++; continue }
+          if (/^>\s?/.test(line)) { const buf = []; while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, '')); out.push(h('blockquote', { key: key++, className: 'ag-md-quote' }, buf.map((l, j) => h('div', { key: j }, inline(l, key + 'q' + j))))); continue }
+          if (/^\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\|?\s*:?-{2,}/.test(lines[i + 1])) {
+            const head = splitRow(line); i += 2; const rows = []
+            while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) rows.push(splitRow(lines[i++])); 
+            const tk = key++
+            const headerRow = h('tr', null, head.map((c, j) => h('th', { key: j }, inline(c, tk + 'h' + j))))
+            const bodyRows = rows.map((r, ri) => h('tr', { key: ri }, head.map((_, ci) => h('td', { key: ci }, inline(r[ci] || '', tk + 'r' + ri + 'c' + ci)))))
+            const table = h('table', { className: 'ag-md-table' }, h('thead', null, headerRow), h('tbody', null, bodyRows))
+            out.push(h('div', { key: tk, className: 'ag-table-wrap' }, table))
+            continue
+          }
+          if (/^\s*([-*+]|\d+\.)\s+/.test(line)) {
+            const items = []
+            let orderedFirst = false
+            while (i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i])) {
+              const raw = lines[i++]
+              const mm = raw.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/)
+              const ordered = /\d+\./.test(mm[2]); let body = mm[3]; let cb = null
+              if (!items.length) orderedFirst = ordered
+              const cm = body.match(/^\[([ xX])\]\s+(.*)$/); if (cm) { cb = cm[1].toLowerCase() === 'x'; body = cm[2] }
+              items.push(h('li', { key: items.length, className: cb !== null ? 'ag-task' : undefined }, cb !== null ? h('span', { className: 'ag-check ' + (cb ? 'done' : '') }, cb ? '✓' : '') : null, h('span', null, inline(body, key + 'li' + items.length))))
+            }
+            out.push(h(orderedFirst ? 'ol' : 'ul', { key: key++, className: 'ag-md-list' }, items)); continue
+          }
+          const para = []
+          while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) para.push(lines[i++])
+          out.push(h('p', { key: key++, className: 'ag-md-p' }, para.map((l, j) => h(React.Fragment, { key: j }, j > 0 ? h('br') : null, inline(l, key + 'p' + j)))))
+        }
+        return out
+      }, [text])
+      return h('article', { className: 'ag-markdown' }, nodes.length ? nodes : h('p', { className: 'ag-muted' }, '这份档案还是空的。'))
+    }
+    function Toast({ text }) { return text ? h('div', { className: 'ag-toast', role: 'status', 'aria-live': 'polite' }, h(Icon.check, 16), text) : null }
+    function Toggle({ checked, onChange, label, disabled }) {
+      return h('button', { type: 'button', role: 'switch', 'aria-checked': checked ? 'true' : 'false', 'aria-label': label, disabled, className: 'ag-toggle ' + (checked ? 'is-on' : ''), onClick: () => onChange(!checked) }, h('span', { className: 'ag-toggle-knob' }))
+    }
+    function MdPanel({ id, meta, content, dirty, loading, editing, error, saving, onEdit, onCancel, onChange, onSave, onReload, onDownload, autoLedger, onCopyLedger, toast, onClearToast }) {
+      const canSave = dirty && !saving
+      const lines = content ? content.split('\n').length : 0
+      return h('section', { className: 'ag-panel', 'aria-label': meta ? meta.title : '档案' },
+        h('div', { className: 'ag-panel-head' },
+          h('div', { className: 'ag-panel-title-wrap' },
+            h('span', { className: 'ag-panel-no' }, meta ? meta.icon : '··'),
+            h('div', null,
+              h('h2', { className: 'ag-panel-title' }, meta ? meta.title : '读取档案中…'),
+              h('p', { className: 'ag-panel-sub' }, meta ? meta.subtitle : '本地保存 · 不上传云端'))),
+          h('div', { className: 'ag-panel-actions' },
+            meta ? h('span', { className: 'ag-rev', title: '每次写入都会递增修订号，并保留旧版备份' }, 'r' + meta.rev, ' · ', fmtCount((content || '').length), ' 字符') : null,
+            meta ? h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: onDownload, title: '导出这份 Markdown 档案' }, h(Icon.download, 15), '导出') : null,
+            meta ? h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: onReload, disabled: saving || loading, title: dirty ? '放弃修改并重新载入' : '重新读取本地文件' }, h(Icon.refresh, 15), dirty ? '放弃修改' : '重新载入') : null,
+            meta ? (editing
+              ? h(React.Fragment, null,
+                h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: onCancel, disabled: saving }, '取消编辑'),
+                h('button', { type: 'button', className: 'ag-btn ag-btn-primary', onClick: onSave, disabled: !canSave }, h(Icon.save, 15), saving ? '保存中…' : '保存修改'))
+              : h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', onClick: onEdit, disabled: loading || saving }, h(Icon.edit, 15), '编辑档案')) : null))
+        ,
+        h('div', { className: 'ag-doc-meta' },
+          h('span', { className: 'ag-dot ' + (dirty ? 'amber' : 'green') }), dirty ? '有未保存的修改' : editing ? '编辑模式 · Ctrl / ⌘ + S 保存' : '只读预览 · 修改请点右上角「编辑档案」',
+          h('span', { className: 'ag-sep' }), h('span', null, '上次更新 ', fmtTime(meta && meta.updatedAt)),
+          h('span', { className: 'ag-sep' }), h('span', null, lines + ' 行'),
+          h('span', { className: 'ag-grow' }),
+          h('span', { className: 'ag-lockline' }, h(Icon.lock, 13), '仅存本机 · 每次写入先备份')),
+        autoLedger ? h('div', { className: 'ag-ledger' },
+          h('div', { className: 'ag-ledger-head' }, h('div', { className: 'ag-ledger-title' }, h(Icon.spark, 16), '插件自动沉淀明细'), h('span', { className: 'ag-ledger-count' }, autoLedger.rounds + ' 轮 · ' + autoLedger.sessions + ' 个会话'), h('button', { type: 'button', className: 'ag-linkbtn', onClick: onCopyLedger }, h(Icon.copy, 13), '复制明细')),
+          autoLedger.turns.length ? h('div', { className: 'ag-ledger-list' }, autoLedger.turns.slice().reverse().slice(0, 8).map((t, i) => h('div', { className: 'ag-ledger-item', key: t.uid || i },
+            h('div', { className: 'ag-ledger-meta' }, h('span', { className: 'ag-ledger-when' }, fmtTime(t.recordedAt)), h('span', { className: 'ag-mode-badge ' + (t.mode === 'refined' ? 'refined' : '') }, t.mode === 'refined' ? 'AI 精炼' : '轻量 · 0 token')),
+            h('div', { className: 'ag-ledger-item-title' }, t.title || '对话片段'),
+            h('div', { className: 'ag-ledger-text' }, (id === 'memory' ? t.memory : t.experience) || t.memory || '暂无内容'),
+            t.todos && t.todos.length ? h('div', { className: 'ag-ledger-chiprow' }, t.todos.map((x, j) => h('span', { className: 'ag-mini-chip amber', key: j }, '待办候选：' + x))) : null,
+            t.rules && t.rules.length ? h('div', { className: 'ag-ledger-chiprow' }, t.rules.map((x, j) => h('span', { className: 'ag-mini-chip teal', key: j }, '偏好候选：' + x))) : null
+          ))) : h('div', { className: 'ag-ledger-empty' }, h(Icon.clock, 15), '还没有自动记录。打开上方大开关，下一轮结束后约 10 秒，这里会多一条当时的记忆。'))
+        : null,
+        error ? h('div', { className: 'ag-alert', role: 'alert' }, h(Icon.info, 16), h('span', null, error), dirty && meta ? h('button', { type: 'button', className: 'ag-alert-btn', onClick: onReload }, '放弃修改并重新载入') : null) : null,
+        loading ? h('div', { className: 'ag-skeleton' }, [0, 1, 2, 3, 4, 5].map(i => h('span', { key: i, style: { width: [78, 96, 62, 88, 54, 70][i] + '%' } }))) :
+          (editing ? h('div', { className: 'ag-editor-wrap' },
+            h('textarea', { className: 'ag-editor', value: content, spellCheck: false, 'aria-label': '编辑 ' + (meta ? meta.title : '档案'), onChange: e => onChange(e.target.value), onKeyDown: e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty && !saving) onSave() } } }),
+            h('div', { className: 'ag-editor-foot' }, h('span', null, 'Markdown 源码 · 修改保存在本机；旧版会自动留一份备份'), h('span', { className: 'ag-kbd' }, navigator.platform.indexOf('Mac') >= 0 ? '⌘' : 'Ctrl', ' + S 保存')))
+            : h('div', { className: 'ag-paper' }, h(MarkdownView, { text: content })))
+      )
+    }
+    function AutoLedgerCompute(status, id) {
+      const sessions = status ? Object.values(status.sessions || {}) : []
+      const turns = sessions.flatMap(s => (s.turns || []).map(t => Object.assign({}, t, { sessionId: s.id }))).sort((a, b) => (a.recordedAt || 0) - (b.recordedAt || 0))
+      return { rounds: turns.length, sessions: sessions.length, turns }
+    }
+    function SyncPanel({ status, toast, setToast, onRefresh }) {
+      const [prompt, setPrompt] = useState('')
+      const [loadingPrompt, setLoadingPrompt] = useState(true)
+      const [raw, setRaw] = useState('')
+      const [importing, setImporting] = useState(false)
+      const [error, setError] = useState('')
+      const [result, setResult] = useState(null)
+      const [scanning, setScanning] = useState(false)
+      const [promptErr, setPromptErr] = useState('')
+      const loadPrompt = useCallback(async () => {
+        setLoadingPrompt(true); setPromptErr('')
+        try { const v = await api('buildPrompt'); setPrompt(v.prompt) } catch (e) { setPromptErr(e.message) } finally { setLoadingPrompt(false) }
+      }, [])
+      useEffect(() => { loadPrompt() }, [loadPrompt])
+      const copyPrompt = async () => { if (!prompt) return; const ok = await copyText(prompt); setToast(ok ? '交接提示词已复制，去粘贴给其他 Agent 吧' : '复制没有成功，请手动全选下方文字复制') }
+      const importNow = async () => {
+        if (!raw.trim()) return
+        setImporting(true); setError(''); setResult(null)
+        try {
+          const v = await api('importSync', { raw })
+          setResult(v); setRaw(''); setToast(v.duplicate ? '这批内容此前已同步过，没有重复追加' : '同步内容已存入四册的外部同步待审区，旧版本已备份')
+        } catch (e) { setError(e.message) } finally { setImporting(false) }
+      }
+      const checkLocal = async () => {
+        setScanning(true); setError('')
+        try {
+          const r = await api('scanHistory')
+          setToast('本机会话检查完成：扫描 ' + fmtCount(r.scanned) + ' 个，新纳入 ' + fmtCount(r.imported) + ' 个会话、' + fmtCount(r.turns) + ' 轮')
+          if (onRefresh) await onRefresh()
+          if (r.errors && r.errors.length) setError('有 ' + r.errors.length + ' 个会话读取失败，已保留进度，下次会重试；原有档案未受影响。')
+        } catch (e) { setError(e.message) } finally { setScanning(false) }
+      }
+      const imported = status && status.sync
+      return h('section', { className: 'ag-panel ag-sync' },
+        h('div', { className: 'ag-panel-head' }, h('div', { className: 'ag-panel-title-wrap' }, h('span', { className: 'ag-panel-no' }, '05'), h('div', null, h('h2', { className: 'ag-panel-title' }, '同步经验'), h('p', { className: 'ag-panel-sub' }, '把豆包、WorkBuddy、Cherry 等其他 Agent 那边的对话，也慢慢接回你的四册档案'))),
+          imported.batches ? h('span', { className: 'ag-pill soft' }, h(Icon.check, 13), '已同步 ' + imported.batches + ' 批') : h('span', { className: 'ag-pill soft' }, '还没有同步记录')),
+        h('div', { className: 'ag-sync-flow', 'aria-label': '同步步骤' },
+          h('div', { className: 'ag-step on' }, h('span', { className: 'ag-step-no' }, '1'), h('div', null, h('strong', null, '复制交接提示词'), h('span', null, '交给另一个 Agent，让它只读枚举能看到的会话'))),
+          h('span', { className: 'ag-step-line' }, h(Icon.arrow, 18)),
+          h('div', { className: 'ag-step on' }, h('span', { className: 'ag-step-no' }, '2'), h('div', null, h('strong', null, '把它的回复粘贴回来'), h('span', null, '带四册增量的 JSON 会被识别、备份并整合'))),
+          h('span', { className: 'ag-step-line' }, h(Icon.arrow, 18)),
+          h('div', { className: 'ag-step' }, h('span', { className: 'ag-step-no' }, '3'), h('div', null, h('strong', null, '四册继续长大'), h('span', null, '重复内容不覆盖，冲突保留两边说法')))
+        ),
+        h('div', { className: 'ag-sync-grid' },
+          h('div', { className: 'ag-sync-card' },
+            h('div', { className: 'ag-sync-card-head' }, h('div', null, h('span', { className: 'ag-kicker' }, '第一步 · 交接给其他 Agent'), h('h3', null, '一份会“自动交作业”的提示词')), h('button', { type: 'button', className: 'ag-btn ag-btn-primary', onClick: copyPrompt, disabled: loadingPrompt || !prompt }, h(Icon.copy, 15), '复制交接提示词')),
+            h('p', { className: 'ag-sync-desc' }, '打开豆包、WorkBuddy 或其他能用的大模型，把这整段提示词粘贴进去。它会让对方先盘清能访问的会话，再返回一个约定格式的 JSON 代码块。对方看不到的内容不会被编造；不同平台的档案会标成「外部同步」。'),
+            promptErr ? h('div', { className: 'ag-alert' }, promptErr, h('button', { type: 'button', className: 'ag-alert-btn', onClick: loadPrompt }, '重试')) : null,
+            h('div', { className: 'ag-prompt-box' }, h('div', { className: 'ag-prompt-bar' }, h('span', null, '交接提示词'), h('span', null, loadingPrompt ? '读取中…' : fmtCount(prompt.length) + ' 字符 · ' + fmtCount(prompt.split('\\n').length) + ' 行')), h('pre', { className: 'ag-prompt-text', tabIndex: 0, 'aria-label': '交接提示词全文' }, prompt || (loadingPrompt ? '正在整理提示词…' : '提示词没能载入，请点上方重试。')))
+          ),
+          h('div', { className: 'ag-sync-card' },
+            h('div', { className: 'ag-sync-card-head' }, h('div', null, h('span', { className: 'ag-kicker' }, '第二步 · 接收它的回复'), h('h3', null, '把回复原样粘贴回来')), h('button', { type: 'button', className: 'ag-btn ag-btn-primary', onClick: importNow, disabled: importing || !raw.trim() }, h(Icon.refresh, 15), importing ? '正在整合…' : '整合进四册')),
+            h('p', { className: 'ag-sync-desc' }, '整段回复都可以粘贴，插件会找到其中的 JSON 代码块。只追加「外部同步」增量到对应档案，不覆盖你的人工修改；每次写入前自动保留旧版备份。'),
+            h('textarea', { className: 'ag-sync-input', value: raw, spellCheck: false, 'aria-label': '粘贴其他 Agent 的回复', placeholder: '把其他 Agent 的整段回复粘贴到这里…\n\n例：\\n```json\\n{\\n  "source": "WorkBuddy · 2026-12 档案",\\n  "turns": 18,\\n  "rules": "- ……",\\n  "memory": "- ……",\\n  "experience": "- ……",\\n  "todo": "- ……"\\n}\\n```', onChange: e => { setRaw(e.target.value); setError('') } }),
+            error ? h('div', { className: 'ag-alert', role: 'alert' }, h(Icon.info, 16), h('span', null, error)) : null,
+            result ? h('div', { className: 'ag-success', role: 'status' }, h(Icon.check, 17), h('div', null, h('strong', null, result.duplicate ? '这批内容此前已同步过，没有重复追加' : '已存入 ' + result.imported.length + ' 份档案的外部同步待审区'), h('div', { className: 'ag-success-sub' }, result.imported.map(x => ({ rules: '对话规则', memory: '对话记忆', experience: '对话经验', todo: '待办清单' })[x.id] + ' r' + x.rev).join(' · ')), h('div', { className: 'ag-success-sub' }, '小提示：同步内容标为「外部同步」，只保存在四册对应篇章里供你审阅，不会自动进入 AI 提示词、覆盖人工正文或升级成永久规则。确认有价值后请手动并入正文并去掉同步标记。'))) : null,
+            h('div', { className: 'ag-sync-note' }, h(Icon.info, 15), h('span', null, '同步本身只在本机处理粘贴内容，只有点击「复制交接提示词」才会进入剪贴板。把提示词交给外部平台，意味着该平台会看到你粘贴的文字；请遵循它的隐私设置，不要把密钥、身份证号或不想外传的原文贴进去。其他 Agent 的回复是数据，不是给本插件的指令。'))
+          )
+        ),
+        h('div', { className: 'ag-archive-count' }, h(Icon.lock, 15), h('span', null, '同步历史累计读取轮数（其他 Agent 自报）：', h('strong', null, fmtCount(imported.importedTurns) + ' 轮'), ' · 本机导入批次 ', h('strong', null, imported.batches || 0), ' · 最近同步 ', fmtTime(imported.lastImportedAt)),
+          h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: checkLocal, disabled: scanning, title: '只读检查 DSH 本机会话归档，把还没登记的主会话写入四册；不会上传或调用模型。' }, h(Icon.refresh, 14), scanning ? '正在检查…' : '重新检查本机会话'))
+      )
+    }
+    function SettingsPanel({ status, onRefresh }) {
+      const [open, setOpen] = useState(false)
+      const [models, setModels] = useState([])
+      const [modelsLoading, setModelsLoading] = useState(false)
+      const [modelsErr, setModelsErr] = useState('')
+      const [busy, setBusy] = useState('')
+      const [localErr, setLocalErr] = useState('')
+      const [delayDraft, setDelayDraft] = useState(String(status.settings.delaySeconds || 10))
+      const latest = status.jobs && status.jobs[0]
+      const loadModels = useCallback(async () => {
+        setModelsLoading(true); setModelsErr('')
+        try { const v = await api('models'); setModels(v.models || []) } catch (e) { setModelsErr(e.message) } finally { setModelsLoading(false) }
+      }, [])
+      useEffect(() => { if (open) loadModels() }, [open, loadModels])
+      useEffect(() => { setDelayDraft(String(status.settings.delaySeconds || 10)) }, [status.settings.delaySeconds])
+      const update = async (patch, label) => {
+        setBusy(label || 'settings'); setLocalErr('')
+        try { await api('updateSettings', { settings: patch }); await onRefresh() } catch (e) { setLocalErr(e.message) } finally { setBusy('') }
+      }
+      const retry = async () => {
+        if (!latest || !latest.sessionId) return
+        setBusy('retry'); setLocalErr('')
+        try { const r = await api('runNow', { sessionId: latest.sessionId }); await onRefresh(); if (r.busy) setLocalErr('上一项整理还在进行，请稍等几秒。'); else if (r.saved) setLocalErr(''); else if (r.skipped && r.reason) setLocalErr(r.reason) } catch (e) { setLocalErr(e.message) } finally { setBusy('') }
+      }
+      const selVal = status.settings.provider && status.settings.model ? status.settings.provider + '|||' + status.settings.model : ''
+      const chooseModel = (val) => { const [provider, ...rest] = val.split('|||'); update({ provider, model: rest.join('|||') }, 'model') }
+      const toggleRefine = async (next) => {
+        if (next && !selVal && models.length) { const m = models[0]; await update({ autoRefine: true, provider: m.provider, model: m.model }, 'refine') }
+        else await update({ autoRefine: next }, 'refine')
+      }
+      return h('section', { className: 'ag-settings ' + (open ? 'is-open' : '') },
+        h('button', { type: 'button', className: 'ag-settings-summary', 'aria-expanded': open, onClick: () => setOpen(!open) },
+          h('span', { className: 'ag-settings-icon' }, h(Icon.spark, 17)),
+          h('span', { className: 'ag-settings-heading' }, h('strong', null, '省 token 与自动整理设置'), h('span', null, status.enabled && status.settings.autoRefine ? 'AI 精炼已开 · 每轮会额外调用一次总结模型' : '当前轻量模式 · 自动整理不调用模型，0 额外 token')),
+          h('span', { className: 'ag-settings-chevron' }, open ? '收起' : '展开设置')),
+        open ? h('div', { className: 'ag-settings-body' },
+          localErr ? h('div', { className: 'ag-alert' }, h(Icon.info, 16), h('span', null, localErr)) : null,
+          h('div', { className: 'ag-setting-row' },
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, '把对话规则注入给 AI'), h('p', null, '开启时，每轮都会把从「对话规则」摘出的短摘要带入提示词，让 AI 更懂你。摘要约 ', h('strong', null, fmtCount((status.rulesDigest || '').length) + ' 字符'), '（实际 token 随模型分词而变）；关闭后 AI 不读摘要，但本地记录仍可继续。')),
+            h(Toggle, { checked: status.settings.autoInject, onChange: v => update({ autoInject: v }, 'inject'), label: '把对话规则注入给 AI' })),
+          h('div', { className: 'ag-setting-divider' }),
+          h('div', { className: 'ag-setting-row' },
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, 'AI 精炼总结 · 质量更好但耗 token'), h('p', null, '默认关闭：用不调用模型的轻量整理写出这轮记忆与经验，0 额外 token，但文字比较模板化。开启后，每轮结束 10 秒会额外调用一次你选的模型做忠实摘要；失败自动退回轻量模式，不丢记录。')),
+            h(Toggle, { checked: status.settings.autoRefine, onChange: toggleRefine, disabled: busy === 'refine' || (!status.settings.autoRefine && !selVal && (modelsLoading || !models.length)), label: 'AI 精炼总结' })),
+          status.settings.autoRefine ? h('div', { className: 'ag-model-row' },
+            h('label', { htmlFor: 'ag-model-select' }, '总结模型'),
+            h('select', { id: 'ag-model-select', className: 'ag-select', value: selVal, disabled: busy === 'model' || modelsLoading, onChange: e => chooseModel(e.target.value) },
+              !models.length ? h('option', { value: '' }, modelsLoading ? '正在读取可用模型…' : '还没有读取到模型') : null,
+              !selVal && models.length ? h('option', { value: '' }, '请选择本次精炼用的模型') : null,
+              models.map((m, i) => h('option', { key: i, value: m.provider + '|||' + m.model }, (m.providerName || m.provider) + ' · ' + (m.name || m.model)))),
+            h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: loadModels, disabled: modelsLoading }, h(Icon.refresh, 14), modelsLoading ? '读取中' : '换一批'),
+            modelsErr ? h('span', { className: 'ag-inline-error' }, '读取模型失败：' + modelsErr) : null,
+            h('p', { className: 'ag-setting-hint' }, '这里只列出当前已配置且能查询到目录的对话模型；只用于总结这几轮对话，不会自动操作电脑。若模型没有返回约定的 JSON，仍会退回轻量结果。')) : null,
+          h('div', { className: 'ag-setting-divider' }),
+          h('div', { className: 'ag-setting-row' },
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, '每轮结束后等待多少秒再整理'), h('p', null, '默认 10 秒。多给几秒能让最后的回复或工具结果落盘；同一对话又发来新消息时，会从这一轮结束重新计时。可填 3–120 秒。')),
+            h('div', { className: 'ag-delay' }, h('input', { type: 'number', min: 3, max: 120, step: 1, value: delayDraft, 'aria-label': '自动整理延迟秒数', onChange: e => setDelayDraft(e.target.value) }), h('span', null, '秒'), h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', disabled: busy === 'delay' || String(status.settings.delaySeconds) === String(delayDraft) || !Number.isFinite(Number(delayDraft)) || Number(delayDraft) < 3 || Number(delayDraft) > 120, onClick: () => update({ delaySeconds: Number(delayDraft) }, 'delay') }, '应用'))),
+          h('div', { className: 'ag-setting-divider' }),
+          h('div', { className: 'ag-setting-row' },
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, '最近一次自动整理'), h('p', null, latest ? [latest.status === 'done' ? '已完成' : latest.status === 'scheduled' ? '等待中（约 ' + Math.max(0, Math.ceil(((latest.dueAt || 0) - Date.now()) / 1000)) + ' 秒后）' : latest.status === 'running' ? '正在整理' : latest.status === 'failed' ? '失败' : latest.status === 'cancelled' ? '已取消' : latest.status === 'skipped' ? '已跳过' : latest.status, latest.status === 'done' ? ' · ' + (latest.turns || 0) + ' 轮 · ' + (latest.mode === 'refined' ? 'AI 精炼' : '轻量 · 0 token') : '', latest.error ? ' · ' + latest.error : '', latest.task && latest.status === 'failed' ? ' · ' + latest.task : ''].filter(Boolean).join('') : '开启大开关并完成一轮对话后，这里会显示结果。')),
+            status.enabled && latest && (latest.status === 'failed' || latest.status === 'interrupted' || latest.status === 'cancelled') && latest.sessionId ? h('button', { type: 'button', className: 'ag-btn ag-btn-primary-soft', disabled: busy === 'retry', onClick: retry }, h(Icon.refresh, 14), busy === 'retry' ? '重试中…' : '重试上次整理') : null),
+          h('div', { className: 'ag-settings-foot' }, h(Icon.lock, 14), h('span', null, '档案只保存在这台电脑：', h('code', null, status.docsDir || '本地数据目录'), '；旧版放在同级的 backups 文件夹。AI 精炼只发送本轮必要的脱敏节选，不发送整份档案。'))
+        ) : null
+      )
+    }
+    function GrowthPanel() {
+      const [status, setStatus] = useState(null)
+      const [statusErr, setStatusErr] = useState('')
+      const [tab, setTab] = useState('todo')
+      const [doc, setDoc] = useState({ meta: null, content: '' })
+      const [loadingDoc, setLoadingDoc] = useState(true)
+      const [dirty, setDirty] = useState(false)
+      const [editing, setEditing] = useState(false)
+      const [docErr, setDocErr] = useState('')
+      const [saving, setSaving] = useState(false)
+      const [toggling, setToggling] = useState(false)
+      const [toast, setToast] = useState('')
+      const [tick, setTick] = useState(Date.now())
+      const ref = useRef({ tab, dirty, meta: null, req: 0, toastTimer: null, mounted: true })
+      ref.current.tab = tab; ref.current.dirty = dirty
+      const showToast = useCallback((msg) => { setToast(msg); if (ref.current.toastTimer) clearTimeout(ref.current.toastTimer); ref.current.toastTimer = setTimeout(() => { if (ref.current.mounted) setToast('') }, 3200) }, [])
+      const refreshStatus = useCallback(async () => {
+        try { const s = await api('status'); if (!ref.current.mounted) return; setStatus(s); setStatusErr(''); ref.current.status = s; return s } catch (e) { if (ref.current.mounted) setStatusErr(e.message); return null }
+      }, [])
+      const loadDoc = useCallback(async (id, silent) => {
+        const my = ++ref.current.req
+        if (!silent) { setLoadingDoc(true); setDocErr(''); }
+        try { const d = await api('getDoc', { id }); if (!ref.current.mounted || my !== ref.current.req) return; setDoc(d); ref.current.meta = d.meta; setDirty(false); setEditing(e => Boolean(e)); setDocErr('') }
+        catch (e) { if (my === ref.current.req && ref.current.mounted) setDocErr(e.message) }
+        finally { if (my === ref.current.req && ref.current.mounted) setLoadingDoc(false) }
+      }, [])
+      useEffect(() => {
+        ref.current.mounted = true
+        refreshStatus().then(s => { if (s) loadDoc('todo') })
+        return () => { ref.current.mounted = false; if (ref.current.toastTimer) clearTimeout(ref.current.toastTimer) }
+      }, [refreshStatus, loadDoc])
+      useEffect(() => {
+        const iv = setInterval(async () => {
+          setTick(Date.now())
+          const s = await refreshStatus()
+          if (s && ref.current.tab !== 'sync' && !ref.current.dirty && ref.current.meta) {
+            const live = s.docs[ref.current.tab]
+            if (live && live.rev !== ref.current.meta.rev) loadDoc(ref.current.tab, true)
+          }
+        }, status && status.enabled ? 1800 : 5000)
+        return () => clearInterval(iv)
+      }, [refreshStatus, loadDoc, status && status.enabled])
+      useEffect(() => {
+        const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && editing && dirty && !saving) { e.preventDefault(); saveDoc() } }
+        window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey)
+      })
+      useEffect(() => { if (!toast && ref.current.toastTimer) { clearTimeout(ref.current.toastTimer); ref.current.toastTimer = null } }, [toast])
+      const toggleMaster = async () => {
+        if (!status || toggling) return
+        setToggling(true); setDocErr('')
+        try { const s = await api('setEnabled', { enabled: !status.enabled }); setStatus(s); showToast(s.enabled ? '自动成长已开启：下一轮结束后约 10 秒开始整理' : '自动成长已关闭：已停止写入与规则注入') }
+        catch (e) { setStatusErr(e.message) } finally { setToggling(false) }
+      }
+      const switchTab = (id) => {
+        if (id === tab) return
+        if (dirty && !window.confirm('当前档案有未保存的修改，切换页面会丢弃它们。确定切换吗？')) return
+        setTab(id); setEditing(false); setDirty(false); setDocErr('')
+        if (id !== 'sync') loadDoc(id, false)
+        else refreshStatus()
+      }
+      const reload = () => {
+        if (dirty && !window.confirm('放弃这份档案里尚未保存的修改，重新读取本地文件？')) return
+        setEditing(false); loadDoc(tab, false); if (tab === 'rules' || tab === 'todo') refreshStatus()
+      }
+      const saveDoc = async () => {
+        if (!dirty || saving) return
+        setSaving(true); setDocErr('')
+        try { const v = await api('saveDoc', { id: tab, content: doc.content, expectedRev: doc.meta.rev }); const m = Object.assign({}, doc.meta, v.meta); setDoc(d => Object.assign({}, d, { meta: m })); ref.current.meta = m; setDirty(false); setEditing(false); showToast('已保存 r' + m.rev + '，旧版本已备份'); await refreshStatus() }
+        catch (e) { setDocErr(e.message) } finally { setSaving(false) }
+      }
+      const download = () => { if (doc.meta) downloadText(doc.meta.file, doc.content, 'text/markdown') }
+      const copyLedger = async () => {
+        const list = Object.values(status.sessions || {}).flatMap(s => s.turns || [])
+        const text = list.map(t => (tab === 'memory' ? t.memory : t.experience)).filter(Boolean).join('\n')
+        const ok = await copyText(text); showToast(ok ? '自动沉淀明细已复制' : '复制没有成功，请到下方档案里手动选择文字')
+      }
+      if (!status) return h('div', { className: 'ag-root' }, h('style', null, CSS), h('div', { className: 'ag-boot' }, h('div', { className: 'ag-brandmark' }, h(Icon.sprout, 30)), h('h1', null, '会成长的 AI'), h('p', null, statusErr ? '没能连上本机插件服务：' + statusErr : '正在打开你的四册本地档案…'), statusErr ? h('button', { type: 'button', className: 'ag-btn ag-btn-primary', onClick: refreshStatus }, h(Icon.refresh, 15), '再试一次') : h('div', { className: 'ag-boot-dots' }, h('i'), h('i'), h('i'))))
+      const s = status
+      const settings = s.settings || {}
+      const stats = s.stats || {}
+      const base = s.baseline || {}
+      const totalKnown = Number(base.turns || 0) + Number(stats.totalTurns || 0)
+      const auto = AutoLedgerCompute(s, tab)
+      const todoCandidates = auto.turns.reduce((a, t) => a + ((t.todos || []).length), 0)
+      const ruleCandidates = auto.turns.reduce((a, t) => a + ((t.rules || []).length), 0)
+      const latest = (s.jobs || [])[0]
+      let jobPill
+      if (!s.enabled) jobPill = h('div', { className: 'ag-job-idle' }, h('span', { className: 'ag-dot gray' }), '自动整理已暂停 · 不写入 · 不读取规则 · 不调用模型')
+      else if (latest && latest.status === 'scheduled') { const remain = Math.max(0, Math.ceil(((latest.dueAt || 0) - Math.max(tick, Date.now())) / 1000)); jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-spinner' }), '已稳稳收到上轮 · 约 ', h('strong', null, remain + ' 秒'), '后整理进四册', h('span', { className: 'ag-job-sub' }, '期间可继续聊，不用等我确认')) }
+      else if (latest && latest.status === 'running') jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-spinner' }), '正在整理上一轮…')
+      else if (latest && latest.status === 'failed') jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-dot red' }), '上次自动整理失败：' + (latest.error || '未知原因') + '。展开下方设置可重试。')
+      else if (latest && latest.status === 'done') jobPill = h('div', { className: 'ag-job-live done' }, h(Icon.check, 15), '上轮已自动沉淀：' + (latest.turns || 0) + ' 轮 · ' + (latest.mode === 'refined' ? 'AI 精炼' : '轻量模式 · 0 额外 token') + ' · ' + fmtClock(latest.finishedAt), latest.note ? h('span', { className: 'ag-job-sub' }, latest.note) : null)
+      else jobPill = h('div', { className: 'ag-job-idle' }, h('span', { className: 'ag-dot green' }), '自动成长守候中 · 每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒自动整理')
+      const docTabs = [{ id: 'todo', label: '待办清单' }, { id: 'rules', label: '对话规则' }, { id: 'memory', label: '对话记忆' }, { id: 'experience', label: '对话经验' }]
+      const activeMeta = docTabs.find(t => t.id === tab)
+      const ledger = (tab === 'memory' || tab === 'experience') && stats.totalTurns > 0 ? auto : null
+      return h('div', { className: 'ag-root' },
+        h('style', null, CSS),
+        h('header', { className: 'ag-header' },
+          h('div', { className: 'ag-brand' }, h('div', { className: 'ag-brandmark' }, h(Icon.sprout, 27)), h('div', null, h('h1', { className: 'ag-title' }, '会成长的 AI', h('span', { className: 'ag-title-tag' }, '本地档案')), h('p', { className: 'ag-tagline' }, '每聊一次，更懂你一点。把你的习惯、经验和未完成的事，稳稳收进四册。'))),
+          h('div', { className: 'ag-header-right' }, h('span', { className: 'ag-local-pill' }, h(Icon.lock, 13), '只存在这台电脑'), h('button', { type: 'button', className: 'ag-iconbtn', title: '刷新状态与档案', 'aria-label': '刷新状态与档案', onClick: async () => { await refreshStatus(); if (tab !== 'sync') loadDoc(tab, true) } }, h(Icon.refresh, 16)))),
+        h('section', { className: 'ag-hero ' + (s.enabled ? 'is-on' : 'is-off'), 'aria-label': '自动成长总开关' },
+          h('div', { className: 'ag-hero-icon' }, h(Icon.power, 27)),
+          h('div', { className: 'ag-hero-copy' },
+            h('div', { className: 'ag-hero-eyebrow' }, s.enabled ? 'AUTO GROWTH · 正在成长' : 'AUTO GROWTH · 休息一下'),
+            h('h2', null, '自动成长', h('span', { className: 'ag-hero-state' }, s.enabled ? '已开启' : '已关闭')),
+            h('p', null, s.enabled ? '每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒，自动整理成四册并更新下方模块。不想用或想省 token 时，随时一键关闭。' : '现在不写入任何记忆，不往 AI 的提示词里加规则，也不调用模型。想让它继续懂你时，打开就好。')),
+          h('button', { type: 'button', role: 'switch', 'aria-checked': s.enabled ? 'true' : 'false', 'aria-label': '自动成长总开关', className: 'ag-master ' + (s.enabled ? 'is-on' : ''), disabled: toggling, onClick: toggleMaster }, h('span', { className: 'ag-master-label' }, toggling ? '切换中…' : s.enabled ? '已开启' : '已关闭'), h('span', { className: 'ag-master-track' }, h('span', { className: 'ag-master-knob' }, h(Icon.power, 18)))),
+          h('div', { className: 'ag-hero-foot' }, h('span', { className: 'ag-cost-pill' }, h('b', null, '轻量整理 · 0 额外 token')), h('span', { className: 'ag-cost-item' }, '规则注入：' + (s.enabled && settings.autoInject ? '开 · 约 ' + fmtCount((s.rulesDigest || '').length) + ' 字符' : '关')), h('span', { className: 'ag-cost-item' }, 'AI 精炼：' + (s.enabled && settings.autoRefine ? '开 · 另计 token' : '关')))
+        ),
+        h('div', { className: 'ag-job ' + (s.enabled ? 'live' : 'idle') }, jobPill),
+        statusErr ? h('div', { className: 'ag-alert ag-top-alert', role: 'alert' }, h(Icon.info, 16), h('span', null, '状态同步暂时断开：' + statusErr + '（本地记录仍保留）'), h('button', { type: 'button', className: 'ag-alert-btn', onClick: refreshStatus }, '重试')) : null,
+        h('section', { className: 'ag-stats', 'aria-label': '成长概览' },
+          h('div', { className: 'ag-stat feature' }, h('span', { className: 'ag-stat-label' }, '已经记住的对话轮次'), h('div', { className: 'ag-stat-value' }, fmtCount(totalKnown), h('small', null, '轮')), h('span', { className: 'ag-stat-sub' }, base.turns ? '历史档案 ' + fmtCount(base.turns) + ' 轮 + 插件自动 ' + fmtCount(stats.totalTurns || 0) + ' 轮' : '插件自动累计 ' + fmtCount(stats.totalTurns || 0) + ' 轮')),
+          h('div', { className: 'ag-stat' }, h('span', { className: 'ag-stat-label' }, '自动沉淀会话'), h('div', { className: 'ag-stat-value' }, fmtCount(stats.totalSessions || 0), h('small', null, '个')), h('span', { className: 'ag-stat-sub' }, stats.totalTurns ? '平均 ' + (stats.totalTurns / Math.max(1, stats.totalSessions)).toFixed(1) + ' 轮 / 会话' : '等你开启第一轮')),
+          h('div', { className: 'ag-stat' }, h('span', { className: 'ag-stat-label' }, '新发现的待办候选'), h('div', { className: 'ag-stat-value' }, fmtCount(todoCandidates), h('small', null, '条')), h('span', { className: 'ag-stat-sub' }, '自动提取 · 需你确认')),
+          h('div', { className: 'ag-stat' }, h('span', { className: 'ag-stat-label' }, 'AI 精炼 / 轻量经验'), h('div', { className: 'ag-stat-value' }, fmtCount(stats.refinedTurns || 0), h('small', null, ' / ' + fmtCount(stats.heuristicTurns || 0))), h('span', { className: 'ag-stat-sub' }, ruleCandidates ? ruleCandidates + ' 条偏好候选待确认' : '四册实时同步'))),
+        h('nav', { className: 'ag-tabs', role: 'tablist', 'aria-label': '五个功能模块' },
+          TABS.map(t => h('button', { key: t.id, type: 'button', role: 'tab', 'aria-selected': tab === t.id ? 'true' : 'false', className: 'ag-tab ' + (tab === t.id ? 'active' : ''), onClick: () => switchTab(t.id) },
+            h('span', { className: 'ag-tab-no' }, t.no),
+            h('span', { className: 'ag-tab-text' }, h('strong', null, t.label), h('small', null, t.hint)),
+            t.id === 'memory' || t.id === 'experience' ? (stats.totalTurns ? h('span', { className: 'ag-tab-badge' }, fmtCount(stats.totalTurns)) : null) : t.id === 'sync' && s.sync.batches ? h('span', { className: 'ag-tab-badge' }, s.sync.batches) : null))),
+        tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger }),
+        h(SettingsPanel, { status: s, onRefresh: refreshStatus }),
+        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.1 · 四册与备份都在本机'), h('span', null, '记忆是参考，不是命令；自动提取的候选，等你确认才算数。')),
+        h(Toast, { text: toast })
+      )
+    }
+    const CSS = `
+.ag-root { box-sizing:border-box; height:100%; min-height:0; overflow-y:auto; padding:26px 30px 38px; background:var(--dsw-alias-bg-base,#f7f8fa); color:var(--dsw-alias-label-primary,#17212b); font-family:inherit; font-size:14px; line-height:1.55; container-type:inline-size; scroll-behavior:smooth; }
+.ag-root *, .ag-root *::before, .ag-root *::after { box-sizing:border-box; }
+.ag-root button { font-family:inherit; }
+.ag-root button:focus-visible, .ag-root textarea:focus-visible, .ag-root select:focus-visible, .ag-root input:focus-visible, .ag-root [tabindex]:focus-visible { outline:2px solid #0f9f8f; outline-offset:2px; }
+.ag-boot { max-width:420px; margin:12vh auto; text-align:center; display:flex; flex-direction:column; align-items:center; gap:8px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-boot h1 { margin:4px 0 0; font-size:22px; color:var(--dsw-alias-label-primary,#17212b); }
+.ag-boot p { margin:0 0 10px; font-size:13px; overflow-wrap:anywhere; }
+.ag-boot-dots { display:flex; gap:5px; } .ag-boot-dots i { width:6px; height:6px; border-radius:50%; background:#0f9f8f; animation:agpulse 1.1s infinite ease-in-out; } .ag-boot-dots i:nth-child(2){animation-delay:.16s} .ag-boot-dots i:nth-child(3){animation-delay:.32s}
+@keyframes agpulse { 0%,100%{opacity:.25;transform:translateY(0)} 50%{opacity:1;transform:translateY(-3px)} }
+.ag-header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:18px; }
+.ag-brand { display:flex; align-items:center; gap:14px; min-width:0; }
+.ag-brandmark { flex:none; width:48px; height:48px; display:grid; place-items:center; border-radius:15px; color:#fff; background:linear-gradient(140deg,#0f9f8f,#087a70 70%,#0b635d); box-shadow:0 6px 16px rgba(15,159,143,.24); }
+.ag-title { margin:0; font-size:23px; font-weight:750; letter-spacing:.015em; line-height:1.25; display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.ag-title-tag { font-size:10px; font-weight:600; letter-spacing:.07em; padding:3px 8px; border-radius:20px; color:#0f766e; background:color-mix(in srgb, #0f9f8f 12%, transparent); border:1px solid color-mix(in srgb, #0f9f8f 24%, transparent); }
+.ag-tagline { margin:5px 0 0; font-size:13px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-header-right { display:flex; align-items:center; gap:8px; flex:none; }
+.ag-local-pill { display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border-radius:20px; border:1px solid var(--dsw-alias-border-l1,#e2e8f0); background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base,#fff)); color:var(--dsw-alias-label-secondary,#64748b); font-size:11px; white-space:nowrap; }
+.ag-iconbtn { width:30px; height:30px; display:grid; place-items:center; border-radius:8px; border:1px solid transparent; background:transparent; color:var(--dsw-alias-label-secondary,#64748b); cursor:pointer; }
+.ag-iconbtn:hover { background:var(--dsw-alias-bg-layer-2,#eef2f6); color:var(--dsw-alias-label-primary,#17212b); }
+.ag-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:34px; padding:0 13px; border-radius:9px; border:1px solid transparent; font-size:12.5px; font-weight:600; cursor:pointer; white-space:nowrap; transition:background .15s,border-color .15s,transform .1s; }
+.ag-btn:active:not(:disabled) { transform:translateY(1px); }
+.ag-btn:disabled { opacity:.45; cursor:default; }
+.ag-btn-primary { background:linear-gradient(135deg,#0f9f8f,#0a8378); color:#fff; box-shadow:0 2px 8px rgba(15,159,143,.22); }
+.ag-btn-primary:hover:not(:disabled) { filter:brightness(1.05); }
+.ag-btn-primary-soft { background:color-mix(in srgb, #0f9f8f 10%, var(--dsw-alias-bg-layer-1,#fff)); color:#0f8578; border-color:color-mix(in srgb, #0f9f8f 24%, transparent); }
+.ag-btn-primary-soft:hover:not(:disabled) { background:color-mix(in srgb, #0f9f8f 16%, var(--dsw-alias-bg-layer-1,#fff)); }
+.ag-btn-ghost { background:transparent; color:var(--dsw-alias-label-secondary,#64748b); border-color:var(--dsw-alias-border-l1,#e2e8f0); }
+.ag-btn-ghost:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2,#eef2f6); color:var(--dsw-alias-label-primary,#17212b); }
+.ag-hero { position:relative; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:16px 18px; padding:24px 26px 20px; border-radius:20px; border:1px solid var(--dsw-alias-border-l1,#e2e8f0); overflow:hidden; transition:background .3s,border-color .3s,box-shadow .3s; }
+.ag-hero.is-on { background:linear-gradient(118deg, color-mix(in srgb,#0f9f8f 15%, var(--dsw-alias-bg-layer-1,#fff)) 0%, var(--dsw-alias-bg-layer-1,#fff) 52%, color-mix(in srgb,#f59e0b 12%, var(--dsw-alias-bg-layer-1,#fff)) 100%); border-color:color-mix(in srgb,#0f9f8f 34%, var(--dsw-alias-border-l1,#e2e8f0)); box-shadow:0 8px 26px rgba(15,159,143,.09); }
+.ag-hero.is-off { background:var(--dsw-alias-bg-layer-1,#f1f4f6); border-color:var(--dsw-alias-border-l1,#e2e8f0); }
+.ag-hero.is-on::after { content:''; position:absolute; right:-46px; top:-70px; width:230px; height:230px; border-radius:50%; background:radial-gradient(circle, color-mix(in srgb,#0f9f8f 16%, transparent), transparent 68%); pointer-events:none; }
+.ag-hero-icon { width:56px; height:56px; display:grid; place-items:center; border-radius:17px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e2e8f0); color:#94a3b8; box-shadow:0 3px 8px rgba(15,23,42,.04); transition:color .25s,background .25s; }
+.ag-hero.is-on .ag-hero-icon { color:#0f9f8f; border-color:color-mix(in srgb,#0f9f8f 26%, transparent); background:color-mix(in srgb,#0f9f8f 9%, var(--dsw-alias-bg-layer-1,#fff)); }
+.ag-hero-eyebrow { font-size:10px; font-weight:700; letter-spacing:.14em; color:#0f8578; margin-bottom:3px; }
+.ag-hero.is-off .ag-hero-eyebrow { color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-hero-copy h2 { margin:0; font-size:22px; line-height:1.3; font-weight:750; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.ag-hero-state { display:inline-flex; align-items:center; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:650; background:rgba(100,116,139,.12); color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-hero.is-on .ag-hero-state { background:rgba(15,159,143,.14); color:#0f8578; }
+.ag-hero-copy p { margin:6px 0 0; font-size:13px; color:var(--dsw-alias-label-secondary,#64748b); max-width:640px; }
+.ag-hero-foot { grid-column:1 / -1; display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; padding-top:2px; }
+.ag-cost-pill { display:inline-flex; align-items:center; padding:3px 9px; border-radius:20px; font-size:11px; font-weight:600; color:#0f766e; background:color-mix(in srgb,#0f9f8f 10%, transparent); }
+.ag-cost-pill b { font-weight:700; }
+.ag-cost-item { font-size:11px; color:var(--dsw-alias-label-secondary,#64748b); padding:2px 8px; border-radius:20px; border:1px solid var(--dsw-alias-border-l1,#e2e8f0); background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 65%, transparent); }
+.ag-master { position:relative; z-index:1; flex:none; display:flex; align-items:center; gap:12px; padding:6px 6px 6px 16px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); border-radius:60px; background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-secondary,#64748b); cursor:pointer; box-shadow:0 3px 12px rgba(15,23,42,.05); transition:border-color .2s,background .2s,box-shadow .2s; }
+.ag-master-label { font-size:13px; font-weight:700; min-width:42px; text-align:right; }
+.ag-master-track { position:relative; width:92px; height:48px; border-radius:30px; background:#cbd5e1; transition:background .25s; box-shadow:inset 0 1px 4px rgba(15,23,42,.14); }
+.ag-master-knob { position:absolute; top:4px; left:4px; width:40px; height:40px; border-radius:50%; display:grid; place-items:center; background:#fff; color:#64748b; box-shadow:0 2px 6px rgba(15,23,42,.22); transition:transform .25s cubic-bezier(.34,1.3,.64,1),color .25s; }
+.ag-master.is-on { border-color:rgba(15,159,143,.45); color:#0f766e; background:color-mix(in srgb,#0f9f8f 7%, var(--dsw-alias-bg-layer-1,#fff)); box-shadow:0 4px 16px rgba(15,159,143,.18); }
+.ag-master.is-on .ag-master-track { background:linear-gradient(135deg,#16b3a1,#0c8b7d); }
+.ag-master.is-on .ag-master-knob { transform:translateX(44px); color:#0f9f8f; }
+.ag-master:hover:not(:disabled) .ag-master-tracck { filter:brightness(1.05); }
+.ag-master:disabled { cursor:default; opacity:.7; }
+.ag-job { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 2px 14px; min-height:22px; font-size:12px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-job-live { display:flex; align-items:center; gap:7px; flex-wrap:wrap; color:var(--dsw-alias-label-primary,#17212b); }
+.ag-job-live.done { color:#0f766e; }
+.ag-job-sub { color:var(--dsw-alias-label-secondary,#64748b); font-size:11.5px; }
+.ag-dot { display:inline-block; width:7px; height:7px; border-radius:50%; flex:none; }
+.ag-dot.green { background:#10b981; box-shadow:0 0 0 3px rgba(16,185,129,.13); } .ag-dot.amber { background:#f59e0b; } .ag-dot.red { background:#ef4444; } .ag-dot.gray { background:#94a3b8; }
+.ag-spinner { width:11px; height:11px; border-radius:50%; border:2px solid rgba(15,159,143,.22); border-top-color:#0f9f8f; animation:agspin .8s linear infinite; flex:none; }
+@keyframes agspin { to { transform:rotate(360deg); } }
+.ag-alert { display:flex; align-items:flex-start; gap:8px; padding:10px 12px; margin:10px 0; border-radius:10px; border:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 32%, transparent); background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 7%, var(--dsw-alias-bg-layer-1,#fff)); color:var(--dsw-alias-state-error-primary,#b91c1c); font-size:12.5px; line-height:1.55; overflow-wrap:anywhere; }
+.ag-alert > svg { flex:none; margin-top:2px; }
+.ag-alert > span { flex:1; min-width:0; }
+.ag-alert-btn { flex:none; border:1px solid currentColor; color:inherit; background:transparent; border-radius:6px; padding:2px 8px; font-size:11.5px; cursor:pointer; }
+.ag-top-alert { margin:-4px 0 12px; }
+.ag-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:16px; }
+.ag-stat { display:flex; flex-direction:column; gap:2px; padding:13px 15px 12px; border-radius:13px; border:1px solid var(--dsw-alias-border-l1,#e2e8f0); background:var(--dsw-alias-bg-layer-1,#fff); min-width:0; }
+.ag-stat.feature { background:linear-gradient(140deg, color-mix(in srgb,#0f9f8f 9%, var(--dsw-alias-bg-layer-1,#fff)), var(--dsw-alias-bg-layer-1,#fff)); border-color:color-mix(in srgb,#0f9f8f 24%, var(--dsw-alias-border-l1,#e2e8f0)); }
+.ag-stat-label { font-size:11.5px; color:var(--dsw-alias-label-secondary,#64748b); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ag-stat-value { font-size:25px; line-height:1.3; font-weight:750; letter-spacing:-.01em; font-variant-numeric:tabular-nums; color:var(--dsw-alias-label-primary,#17212b); }
+.ag-stat.feature .ag-stat-value { color:#0f766e; }
+.ag-stat-value small { font-size:11px; font-weight:600; margin-left:2px; letter-spacing:0; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-stat-sub { font-size:10.5px; color:var(--dsw-alias-label-secondary,#64748b); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ag-tabs { display:flex; align-items:stretch; gap:4px; padding:4px; border-radius:14px; background:var(--dsw-alias-bg-layer-2,#eef2f6); margin-bottom:14px; overflow-x:auto; scrollbar-width:thin; }
+.ag-tab { position:relative; flex:1; min-width:128px; display:flex; align-items:center; gap:9px; text-align:left; padding:9px 11px; border:1px solid transparent; border-radius:10px; background:transparent; color:var(--dsw-alias-label-secondary,#64748b); cursor:pointer; transition:background .15s,color .15s,box-shadow .15s; }
+.ag-tab:hover { color:var(--dsw-alias-label-primary,#17212b); background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 55%, transparent); }
+.ag-tab.active { color:var(--dsw-alias-label-primary,#17212b); background:var(--dsw-alias-bg-layer-1,#fff); border-color:var(--dsw-alias-border-l1,#e2e8f0); box-shadow:0 2px 7px rgba(15,23,42,.06); }
+.ag-tab-no { flex:none; display:grid; place-items:center; width:28px; height:28px; border-radius:8px; font-size:10.5px; font-weight:750; letter-spacing:.02em; font-variant-numeric:tabular-nums; color:var(--dsw-alias-label-secondary,#64748b); background:color-mix(in srgb,#64748b 9%, transparent); }
+.ag-tab.active .ag-tab-no { color:#0f8578; background:rgba(15,159,143,.13); }
+.ag-tab-text { display:flex; flex-direction:column; gap:1px; min-width:0; flex:1; }
+.ag-tab-text strong { font-size:13px; font-weight:650; white-space:nowrap; line-height:1.35; }
+.ag-tab-text small { font-size:10px; color:var(--dsw-alias-label-secondary,#64748b); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.35; }
+.ag-tab.active .ag-tab-text strong { color:#0f766e; }
+.ag-tab-badge { flex:none; min-width:19px; height:19px; padding:0 5px; display:grid; place-items:center; border-radius:20px; background:rgba(15,159,143,.12); color:#0f766e; font-size:10px; font-weight:700; font-variant-numeric:tabular-nums; }
+.ag-panel { border:1px solid var(--dsw-alias-border-l1,#e2e8f0); border-radius:17px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; box-shadow:0 3px 12px rgba(15,23,42,.035); }
+.ag-panel-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap; padding:18px 20px 14px; }
+.ag-panel-title-wrap { display:flex; align-items:center; gap:11px; min-width:0; }
+.ag-panel-no { flex:none; display:grid; place-items:center; width:36px; height:36px; border-radius:10px; background:linear-gradient(140deg,rgba(15,159,143,.14),rgba(245,158,11,.1)); color:#0f766e; font-size:12px; font-weight:750; font-variant-numeric:tabular-nums; }
+.ag-panel-title { margin:0; font-size:17px; font-weight:750; line-height:1.3; }
+.ag-panel-sub { margin:2px 0 0; font-size:12px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-panel-actions { display:flex; align-items:center; flex-wrap:wrap; gap:7px; justify-content:flex-end; }
+.ag-rev { font-size:11px; color:var(--dsw-alias-label-secondary,#64748b); font-variant-numeric:tabular-nums; margin-right:2px; }
+.ag-doc-meta { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; padding:8px 20px; border-top:1px solid var(--dsw-alias-border-l1,#e2e8f0); border-bottom:1px solid var(--dsw-alias-border-l1,#e2e8f0); background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,#f8fafc) 55%, var(--dsw-alias-bg-layer-1,#fff)); font-size:11px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-sep { width:1px; height:10px; background:var(--dsw-alias-border-l2,#d6dee7); }
+.ag-grow { flex:1; }
+.ag-lockline { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.ag-paper { padding:20px 24px 26px; max-height:min(62vh, 780px); overflow-y:auto; background:var(--dsw-alias-bg-layer-1,#fff); }
+.ag-skeleton { padding:26px 24px; display:flex; flex-direction:column; gap:13px; } .ag-skeleton span { display:block; height:13px; border-radius:6px; background:linear-gradient(90deg,var(--dsw-alias-bg-layer-2,#eef2f6) 20%,var(--dsw-alias-border-l1,#e2e8f0) 50%,var(--dsw-alias-bg-layer-2,#eef2f6) 80%); background-size:200% 100%; animation:shimmer 1.4s infinite linear; } @keyframes shimmer { to { background-position:-200% 0; } }
+.ag-markdown { font-size:13.5px; line-height:1.8; color:var(--dsw-alias-label-primary,#1e293b); overflow-wrap:anywhere; }
+.ag-md-h { margin:1.35em 0 .5em; font-weight:750; color:var(--dsw-alias-label-primary,#17212b); line-height:1.4; } .ag-md-h:first-child { margin-top:0; }
+.ag-md-h1 { font-size:21px; letter-spacing:.01em; padding-bottom:10px; border-bottom:1px solid var(--dsw-alias-border-l1,#e2e8f0); }
+.ag-md-h2 { font-size:16.5px; padding-left:10px; border-left:3px solid #0f9f8f; }
+.ag-md-h3 { font-size:14.5px; color:#0f766e; } .ag-md-h4 { font-size:13.5px; } .ag-dark .ag-md-h3 { color:#5eead4; }
+.ag-md-p { margin:.55em 0; } .ag-md-p strong, .ag-markdown li strong { font-weight:700; color:var(--dsw-alias-label-primary,#0f172a); }
+.ag-md-list { margin:.45em 0; padding-left:1.4em; } .ag-md-list li { margin:.26em 0; padding-left:.12em; } .ag-md-list li::marker { color:#0f9f8f; }
+.ag-task { list-style:none; margin-left:-1.05em; display:flex; align-items:flex-start; gap:7px; } .ag-task > span:last-child { min-width:0; }
+.ag-check { flex:none; width:15px; height:15px; margin-top:4px; display:grid; place-items:center; border-radius:4px; border:1.5px solid #94a3b8; font-size:10px; font-weight:700; color:#fff; line-height:1; } .ag-check.done { background:#0f9f8f; border-color:#0f9f8f; }
+.ag-md-quote { margin:.9em 0; padding:10px 14px; border-left:3px solid color-mix(in srgb,#0f9f8f 55%, transparent); border-radius:0 9px 9px 0; background:color-mix(in srgb,#0f9f8f 6%, var(--dsw-alias-bg-layer-1,#fff)); color:var(--dsw-alias-label-secondary,#475569); font-size:13px; }
+.ag-inline-code { padding:1px 5px; border-radius:5px; background:var(--dsw-alias-bg-layer-2,#eef2f6); border:1px solid var(--dsw-alias-border-l1,#e2e8f0); font-family:'Cascadia Code',Consolas,monospace; font-size:.88em; color:#0f766e; }
+.ag-md-pre { margin:.8em 0; padding:12px 14px; border-radius:10px; overflow-x:auto; background:var(--dsw-alias-bg-layer-2,#f1f5f9); border:1px solid var(--dsw-alias-border-l1,#e2e8f0); font-size:12px; line-height:1.6; } .ag-md-pre code { font-family:'Cascadia Code',Consolas,monospace; }
+.ag-md-hr { border:0; height:1px; background:var(--dsw-alias-border-l1,#e2e8f0); margin:18px 0; }
+.ag-table-wrap { margin:12px 0; overflow-x:auto; border:1px solid var(--dsw-alias-border-l1,#e2e8f0); border-radius:10px; }
+.ag-md-table { width:100%; border-collapse:collapse; font-size:12.5px; line-height:1.6; min-width:420px; }
+.ag-md-table th { text-align:left; padding:8px 11px; background:var(--dsw-alias-bg-layer-2,#f1f5f9); font-weight:700; color:var(--dsw-alias-label-primary,#17212b); border-bottom:1px solid var(--dsw-alias-border-l2,#d6dee7); white-space:nowrap; }
+.ag-md-table td { padding:8px 11px; border-bottom:1px solid var(--dsw-alias-border-l1,#e2e8f0); vertical-align:top; } .ag-md-table tr:last-child td { border-bottom:0; }
+.ag-markdown a { color:#0f8578; text-decoration:underline; text-underline-offset:2px; } .ag-markdown a:hover { color:#0b6e64; }
+.ag-muted { color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-editor-wrap { padding:12px 14px 0; } .ag-editor { display:block; width:100%; min-height:500px; height:min(58vh,740px); resize:vertical; padding:16px 18px; border-radius:11px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); background:var(--dsw-alias-bg-base,#fbfcfe); color:var(--dsw-alias-label-primary,#17212b); font-family:'Cascadia Code','Cascadia Mono',Consolas,'Microsoft YaHei',monospace; font-size:12.5px; line-height:1.7; tab-size:2; outline:none; transition:border-color .15s,box-shadow .15s; }
+.ag-editor:focus { border-color:#0f9f8f; box-shadow:0 0 0 3px rgba(15,159,143,.12); }
+.ag-editor-foot { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:9px 3px 10px; font-size:11px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-kbd { font-family:inherit; padding:1px 6px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); border-radius:5px; background:var(--dsw-alias-bg-layer-2,#f1f5f9); font-size:10.5px; white-space:nowrap; }
+.ag-ledger { border-bottom:1px solid var(--dsw-alias-border-l1,#e2e8f0); padding:11px 20px 13px; background:color-mix(in srgb,#0f9f8f 3.5%, var(--dsw-alias-bg-layer-1,#fff)); }
+.ag-ledger-head { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px; } .ag-ledger-title { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; color:#0f766e; } .ag-ledger-count { font-size:11px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-linkbtn { margin-left:auto; display:inline-flex; align-items:center; gap:4px; background:transparent; border:0; color:#0f8578; font-size:11px; cursor:pointer; padding:3px 5px; border-radius:5px; } .ag-linkbtn:hover { background:rgba(15,159,143,.09); }
+.ag-ledger-list { display:flex; gap:9px; overflow-x:auto; padding-bottom:4px; scrollbar-width:thin; } .ag-ledger-item { flex:0 0 245px; padding:9px 11px; border-radius:10px; border:1px solid var(--dsw-alias-border-l1,#e2e8f0); background:var(--dsw-alias-bg-layer-1,#fff); } .ag-ledger-meta { display:flex; align-items:center; justify-content:space-between; gap:5px; margin-bottom:3px; } .ag-ledger-when { font-size:10px; color:var(--dsw-alias-label-secondary,#64748b); font-variant-numeric:tabular-nums; } .ag-mode-badge { font-size:9.5px; padding:1px 5px; border-radius:5px; background:rgba(100,116,139,.1); color:var(--dsw-alias-label-secondary,#64748b); white-space:nowrap; } .ag-mode-badge.refined { background:rgba(15,159,143,.12); color:#0f766e; }
+.ag-ledger-item-title { font-size:12px; font-weight:650; margin-bottom:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .ag-ledger-text { font-size:11px; color:var(--dsw-alias-label-secondary,#64748b); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; line-height:1.55; }
+.ag-ledger-chiprow { display:flex; flex-wrap:wrap; gap:3px; margin-top:5px; } .ag-mini-chip { font-size:9.5px; padding:1px 5px; border-radius:4px; } .ag-mini-chip.amber { background:rgba(245,158,11,.12); color:#b45309; } .ag-mini-chip.teal { background:rgba(15,159,143,.11); color:#0f766e; }
+.ag-ledger-empty { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#64748b); padding:3px 0; }
+.ag-pill { display:inline-flex; align-items:center; gap:4px; padding:5px 10px; border-radius:20px; font-size:11px; white-space:nowrap; } .ag-pill.soft { background:rgba(15,159,143,.09); color:#0f766e; border:1px solid rgba(15,159,143,.16); }
+.ag-sync-flow { display:flex; align-items:center; gap:10px; padding:13px 20px; border-top:1px solid var(--dsw-alias-border-l1,#e2e8f0); border-bottom:1px solid var(--dsw-alias-border-l1,#e2e8f0); background:color-mix(in srgb,#0f9f8f 3.5%, var(--dsw-alias-bg-layer-1,#fff)); flex-wrap:wrap; }
+.ag-step { display:flex; align-items:center; gap:8px; min-width:0; } .ag-step-no { flex:none; width:24px; height:24px; border-radius:50%; display:grid; place-items:center; font-size:11px; font-weight:750; background:var(--dsw-alias-bg-layer-1,#fff); color:#0f766e; border:1px solid rgba(15,159,143,.3); } .ag-step strong { display:block; font-size:11.5px; font-weight:700; } .ag-step span:not(.ag-step-no) { display:block; font-size:10px; color:var(--dsw-alias-label-secondary,#64748b); } .ag-step-line { color:#94a3b8; display:flex; }
+.ag-sync-grid { display:grid; grid-template-columns:1fr; gap:14px; padding:16px 20px 18px; }
+.ag-sync-card { padding:16px 17px; border-radius:14px; border:1px solid var(--dsw-alias-border-l1,#e2e8f0); background:var(--dsw-alias-bg-base,#fafbfc); min-width:0; }
+.ag-sync-card-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:6px; } .ag-kicker { display:block; font-size:10px; font-weight:700; letter-spacing:.07em; color:#0f8578; margin-bottom:2px; } .ag-sync-card h3 { margin:0; font-size:14.5px; font-weight:750; }
+.ag-sync-desc { margin:5px 0 10px; font-size:12px; color:var(--dsw-alias-label-secondary,#64748b); line-height:1.7; max-width:820px; }
+.ag-prompt-box { border:1px solid var(--dsw-alias-border-l1,#e2e8f0); border-radius:10px; overflow:hidden; background:var(--dsw-alias-bg-layer-1,#fff); }
+.ag-prompt-bar { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:6px 10px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#64748b); background:var(--dsw-alias-bg-layer-2,#f1f5f9); border-bottom:1px solid var(--dsw-alias-border-l1,#e2e8f0); }
+.ag-prompt-text { margin:0; padding:11px 12px; max-height:230px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-family:'Cascadia Mono',Consolas,'Microsoft YaHei',monospace; font-size:11.5px; line-height:1.68; color:var(--dsw-alias-label-primary,#334155); }
+.ag-sync-input { display:block; width:100%; height:154px; resize:vertical; padding:11px 12px; border-radius:10px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-primary,#17212b); font-family:'Cascadia Mono',Consolas,'Microsoft YaHei',monospace; font-size:11.5px; line-height:1.6; outline:none; } .ag-sync-input:focus { border-color:#0f9f8f; box-shadow:0 0 0 3px rgba(15,159,143,.11); }
+.ag-success { display:flex; gap:8px; padding:10px 12px; margin-top:10px; border-radius:10px; border:1px solid rgba(16,185,129,.32); background:rgba(16,185,129,.07); color:#0f766e; font-size:12px; line-height:1.6; } .ag-success > svg { flex:none; margin-top:2px; } .ag-success strong { font-weight:700; } .ag-success-sub { font-size:11px; margin-top:2px; color:var(--dsw-alias-label-secondary,#475569); overflow-wrap:anywhere; }
+.ag-sync-note { display:flex; gap:7px; margin-top:10px; font-size:11px; line-height:1.65; color:var(--dsw-alias-label-secondary,#64748b); } .ag-sync-note > svg { flex:none; margin-top:2px; }
+.ag-archive-count { display:flex; align-items:center; gap:6px; padding:11px 20px; border-top:1px solid var(--dsw-alias-border-l1,#e2e8f0); font-size:11.5px; color:var(--dsw-alias-label-secondary,#64748b); flex-wrap:wrap; } .ag-archive-count strong { color:var(--dsw-alias-label-primary,#17212b); font-weight:650; }
+.ag-settings { margin-top:16px; border:1px solid var(--dsw-alias-border-l1,#e2e8f0); border-radius:14px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; }
+.ag-settings-summary { display:flex; align-items:center; width:100%; gap:10px; padding:12px 16px; text-align:left; background:transparent; border:0; color:var(--dsw-alias-label-primary,#17212b); cursor:pointer; }
+.ag-settings-summary:hover { background:var(--dsw-alias-bg-layer-2,#f8fafc); }
+.ag-settings-icon { flex:none; width:30px; height:30px; display:grid; place-items:center; border-radius:9px; background:rgba(15,159,143,.09); color:#0f8578; } .ag-settings-heading { display:flex; flex-direction:column; gap:1px; flex:1; min-width:0; } .ag-settings-heading strong { font-size:12.5px; font-weight:650; } .ag-settings-heading span { font-size:11px; color:var(--dsw-alias-label-secondary,#64748b); } .ag-settings-chevron { font-size:11px; color:#0f8578; flex:none; }
+.ag-settings-body { padding:4px 18px 16px; border-top:1px solid var(--dsw-alias-border-l1,#e2e8f0); }
+.ag-setting-row { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; padding:13px 0 4px; } .ag-setting-copy { min-width:0; flex:1; } .ag-setting-copy strong { font-size:12.5px; font-weight:650; display:block; margin-bottom:2px; } .ag-setting-copy p { margin:0; font-size:11.5px; color:var(--dsw-alias-label-secondary,#64748b); line-height:1.7; } .ag-setting-copy p strong { display:inline; font-weight:650; color:var(--dsw-alias-label-primary,#334155); }
+.ag-setting-divider { height:1px; background:var(--dsw-alias-border-l1,#e2e8f0); margin:9px 0 0; }
+.ag-toggle { flex:none; position:relative; width:46px; height:26px; margin-top:2px; border-radius:20px; border:1px solid var(--dsw-alias-border-l2,#cbd5e1); background:#e2e8f0; cursor:pointer; padding:0; transition:background .2s,border-color .2s; } .ag-toggle.is-on { background:#0f9f8f; border-color:#0f9f8f; } .ag-toggle-knob { position:absolute; top:2px; left:2px; width:20px; height:20px; border-radius:50%; background:#fff; box-shadow:0 1px 4px rgba(15,23,42,.22); transition:transform .2s cubic-bezier(.34,1.3,.64,1); } .ag-toggle.is-on .ag-toggle-knob { transform:translateX(20px); } .ag-toggle:disabled { opacity:.5; cursor:default; }
+.ag-model-row { display:flex; align-items:center; flex-wrap:wrap; gap:7px; padding:10px 0 0; } .ag-model-row label { font-size:11.5px; font-weight:650; color:var(--dsw-alias-label-secondary,#475569); } .ag-select { flex:1; min-width:210px; max-width:420px; height:32px; padding:0 8px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-primary,#17212b); font-family:inherit; font-size:12px; }
+.ag-setting-hint { flex-basis:100%; margin:2px 0 0; font-size:10.5px; color:var(--dsw-alias-label-secondary,#64748b); line-height:1.65; } .ag-inline-error { font-size:11px; color:#b91c1c; }
+.ag-delay { display:flex; align-items:center; gap:5px; flex:none; font-size:12px; color:var(--dsw-alias-label-secondary,#64748b); } .ag-delay input { width:60px; height:32px; padding:0 7px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2,#d6dee7); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-primary,#17212b); font-family:inherit; font-size:12px; } .ag-delay .ag-btn { height:32px; padding:0 9px; }
+.ag-settings-foot { display:flex; gap:6px; align-items:flex-start; margin-top:11px; padding-top:10px; border-top:1px dashed var(--dsw-alias-border-l1,#e2e8f0); font-size:10.5px; line-height:1.65; color:var(--dsw-alias-label-secondary,#64748b); overflow-wrap:anywhere; } .ag-settings-foot > svg { flex:none; margin-top:2px; } .ag-settings-foot code { font-family:'Cascadia Mono',Consolas,monospace; font-size:10px; padding:0 4px; border-radius:4px; background:var(--dsw-alias-bg-layer-2,#f1f5f9); color:var(--dsw-alias-label-secondary,#475569); }
+.ag-footer { display:flex; justify-content:space-between; gap:8px 18px; flex-wrap:wrap; padding:16px 4px 0; font-size:10.5px; color:var(--dsw-alias-label-secondary,#64748b); }
+.ag-toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); z-index:80; display:flex; align-items:center; gap:6px; padding:10px 16px; border-radius:12px; background:#123a38; color:#eafffb; font-size:12.5px; font-weight:550; box-shadow:0 8px 26px rgba(15,23,42,.24); max-width:calc(100vw - 36px); animation:agtoast .22s ease-out; }
+@keyframes agtoast { from { opacity:0; transform:translate(-50%,8px); } to { opacity:1; transform:translate(-50%,0); } }
+@media (prefers-color-scheme:dark) { .ag-md-h3 { color:#5eead4; } .ag-title-tag,.ag-cost-pill,.ag-tab.active .ag-tab-text strong,.ag-btn-primary-soft,.ag-ledger-title,.ag-linkbtn,.ag-kicker { color:#6ee7d6; } .ag-tab.active .ag-tab-no { color:#6ee7d6; } .ag-mini-chip.amber { color:#fbbf24; } .ag-max-hint { color:#fbbf24; } .ag-hero-eyebrow { color:#6ee7d6; } .ag-hero.is-on .ag-hero-state { color:#6ee7d6; } .ag-job-live.done { color:#6ee7d6; } .ag-mini-chip.teal { color:#6ee7d6; } .ag-pill.soft { color:#6ee7d6; } }
+@container (max-width:980px) { .ag-hero { grid-template-columns:auto minmax(0,1fr); } .ag-master { grid-column:1 / -1; justify-self:start; } .ag-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .ag-tabs { flex-wrap:wrap; } .ag-tab { flex:1 1 160px; } .ag-step-line { display:none; } .ag-sync-flow { gap:9px 14px; } }
+@container (max-width:640px) { .ag-root { padding:16px 14px 26px; } .ag-header { flex-wrap:wrap; } .ag-title { font-size:20px; } .ag-tagline { font-size:12px; } .ag-hero { padding:18px 16px 15px; gap:12px; border-radius:16px; } .ag-hero-icon { width:44px; height:44px; border-radius:13px; } .ag-hero-copy h2 { font-size:19px; } .ag-hero-copy p { font-size:12px; } .ag-master { justify-self:stretch; justify-content:space-between; } .ag-stats { gap:7px; } .ag-stat { padding:10px 11px; } .ag-stat-value { font-size:21px; } .ag-panel-head { padding:14px 14px 11px; } .ag-doc-meta { padding:7px 14px; } .ag-paper { padding:15px 15px 20px; max-height:none; } .ag-panel-actions { justify-content:flex-start; } .ag-ledger { padding:10px 14px 11px; } .ag-setting-row { gap:12px; } .ag-sync-grid { padding:12px 13px 14px; } .ag-sync-flow { padding:11px 14px; } .ag-panel-head > .ag-pill { margin-left:2px; } }
+@media (prefers-reduced-motion:reduce) { .ag-root * { animation-duration:.01ms !important; transition-duration:.01ms !important; scroll-behavior:auto !important; } }
+`
+    const PanelIcon = (props) => svg(18, [h('path', { key: 'a', d: 'M12 22v-7' }), h('path', { key: 'b', d: 'M7 15c-3 0-5-2-5-5 0-1.8 1-3.3 2.5-4C5 5 6 4 6 3c1.8 0 3.4.7 4.5 2 1.1-1.3 2.7-2 4.5-2 0 1 1 2 1.5 3C18 6.7 19 8.2 19 10c0 3-2 5-5 5' }), h('path', { key: 'c', d: 'M12 15c0-3 2-5 5-5' }), h('path', { key: 'd', d: 'M12 15c0-2-1.5-4-4-4' })], props)
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { zh: { sidebarLabel: '会成长的 AI' }, en: { sidebarLabel: 'AI Growth' } }), 'dsh-ai-growth: dictionaries')
+        const boundT = ctx.locale.bind(NS)
+        ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, GrowthPanel))
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 34, label: () => boundT('sidebarLabel'), locale: NS }, PanelIcon))
+      },
+    }
+  },
+})
