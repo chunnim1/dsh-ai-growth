@@ -45,7 +45,7 @@ test('v0.6 registers inline square checkboxes before 懂你 and 精炼 labels, w
   const checks = [
     [/ctx\.slots\.inject\('conversation\.input\.left'/, 'inline slot injection'],
     [/id:\s*'dsh-ai-growth-mini',\s*order:\s*70/, 'mini slot registration and order'],
-    [/role:\s*'group',\s*'aria-label':\s*'第二大脑快捷开关'/, 'mini accessible group'],
+    [/role:\s*'group',\s*'aria-label':\s*'上下文进化快捷开关'/, 'mini accessible group'],
     [/'data-kind':\s*'master'/, 'master button kind'],
     [/'data-kind':\s*'refine'/, 'refine button kind'],
     [/'懂你'/, '懂你 label'],
@@ -76,7 +76,7 @@ test('v0.6 has five distinguishable modules, automatic saved checklist, and manu
     [/'toggleTodo'/, 'toggle action'],
     [/'addTodo'/, 'add action'],
     [/'deleteTodo'/, 'delete action'],
-    [/v0\.6\.1/, 'version 0.6.1'],
+    [/v0\.6\.2/, 'version 0.6.2'],
     [/ag-btn ag-detect-btn', onClick: onDetect/, '检测 toolbar button'],
     [/aria-label': detecting \? '正在检测待办事项完成情况' : '检测待办事项完成情况并自动办结'/, '检测 accessible state'],
     [/title: detecting \? '正在核对近 24 条脱敏对话证据，请稍候；完成后会标出每项的依据'/, '检测 hover tooltip'],
@@ -96,7 +96,7 @@ test('v0.6 has five distinguishable modules, automatic saved checklist, and manu
   assert.ok(!client.includes('v0.4.0'), 'stale footer version');
 });
 
-test('v0.6.1 saved detection report follows later manual undo, deletion and manual completion', () => {
+test('v0.6.2 saved detection report follows later manual undo, deletion and manual completion', () => {
   const reconcile = clientReconcileTodoReport();
   const report = { items: [
     { line: 2, text: 'A', status: 'done' },

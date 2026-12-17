@@ -121,7 +121,7 @@ test('four refined turns trigger one cumulative AI synthesis; recall finds past 
   assert.match(profile.confirmedRules, /全程用大白话/); assert.match(profile.synthesis.overview, /第二大脑/); assert.ok(profile.pending.preferences.includes('先给结论，再给大白话解释'));
   const now = await service.dispatch('synthesizeNow', {});
   assert.match(now.note, /阶段整合完成/); assert.equal(calls.synthesis, 2); assert.equal(service.store.state.usage.synthesisCalls, 2);
-  await service.setEnabled(false); await assert.rejects(() => service.recall({ action: 'recent' }), /第二大脑当前关闭/);
+  await service.setEnabled(false); await assert.rejects(() => service.recall({ action: 'recent' }), /上下文进化当前关闭/);
   await fs.rm(root, { recursive: true, force: true });
 });
 

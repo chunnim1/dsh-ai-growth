@@ -1,4 +1,4 @@
-/* 会成长的 AI · Web client for DSH. The host owns all data and logic; this file only renders and calls the same-origin route. */
+/* 上下文进化 · Web client for DSH. The host owns all data and logic; this file only renders and calls the same-origin route. */
 window.__ModuleLoader__.load({
   id: '@local/dsh-ai-growth',
   factory(require) {
@@ -465,7 +465,7 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'ag-settings ' + (open ? 'is-open' : '') },
         h('button', { type: 'button', className: 'ag-settings-summary', 'aria-expanded': open, onClick: () => setOpen(!open) },
           h('span', { className: 'ag-settings-icon' }, h(Icon.spark, 17)),
-          h('span', { className: 'ag-settings-heading' }, h('strong', null, '第二大脑 · 成长引擎设置'), h('span', null, status.enabled && status.settings.autoRefine ? 'AI 精炼与阶段整合已开 · 每轮学一点，定期把多轮经验串起来' : '当前轻量模式 · 只留档不调用模型，开启 AI 精炼后才会主动变聪明')),
+          h('span', { className: 'ag-settings-heading' }, h('strong', null, '上下文进化 · 引擎设置'), h('span', null, status.enabled && status.settings.autoRefine ? 'AI 精炼与阶段整合已开 · 每轮学一点，定期把多轮经验串起来' : '当前轻量模式 · 只留档不调用模型，开启 AI 精炼后才会主动整理经验')),
           h('span', { className: 'ag-settings-chevron' }, open ? '收起' : '展开设置')),
         open ? h('div', { className: 'ag-settings-body' },
           localErr ? h('div', { className: 'ag-alert' }, h(Icon.info, 16), h('span', null, localErr)) : null,
@@ -475,13 +475,13 @@ window.__ModuleLoader__.load({
             h(Toggle, { checked: status.settings.autoInject, onChange: v => update({ autoInject: v }, 'inject'), label: '把对话规则注入给 AI' })),
           h('div', { className: 'ag-setting-divider' }),
           h('div', { className: 'ag-setting-row' },
-            h('div', { className: 'ag-setting-copy' }, h('strong', null, 'AI 精炼与阶段整合 · 主动把经验变聪明'), h('p', null, '开启后，每轮结束约 10 秒先让第二大脑模型理解这一轮：提炼目标、结论、可迁移经验、明确待办与协作偏好；每积累 ' + (status.settings.synthesisEvery || 4) + ' 轮精炼记忆，再自动做一次阶段整合，把多次经历归纳成阶段画像、做事习惯、偏好候选和未闭环线索，并更新「最近关注」。单轮失败退回轻量记录，阶段整合失败下批重试，不丢已有成果。')),
+            h('div', { className: 'ag-setting-copy' }, h('strong', null, 'AI 精炼与阶段整合 · 主动整理可复用经验'), h('p', null, '开启后，每轮结束约 10 秒先让所选模型理解这一轮：提炼目标、结论、可迁移经验、明确待办与协作偏好；每积累 ' + (status.settings.synthesisEvery || 4) + ' 轮精炼记忆，再自动做一次阶段整合，把多次经历归纳成阶段画像、做事习惯、偏好候选和未闭环线索，并更新「最近关注」。单轮失败退回轻量记录，阶段整合失败下批重试，不丢已有成果。')),
             h(Toggle, { checked: status.settings.autoRefine, onChange: toggleRefine, disabled: busy === 'refine' || (!status.settings.autoRefine && !selVal && (modelsLoading || !models.length)), label: 'AI 精炼与阶段整合' })),
           h('div', { className: 'ag-model-row' },
-            h('label', { htmlFor: 'ag-model-select' }, '第二大脑模型'),
+            h('label', { htmlFor: 'ag-model-select' }, '上下文进化模型'),
             h('select', { id: 'ag-model-select', className: 'ag-select', value: selVal, disabled: busy === 'model' || modelsLoading, onChange: e => chooseModel(e.target.value) },
               !models.length ? h('option', { value: '' }, modelsLoading ? '正在读取可用模型…' : '还没有读取到模型') : null,
-              !selVal && models.length ? h('option', { value: '' }, '请选择第二大脑用的模型') : null,
+              !selVal && models.length ? h('option', { value: '' }, '请选择上下文进化使用的模型') : null,
               models.map((m, i) => h('option', { key: i, value: m.provider + '|||' + m.model }, (m.providerName || m.provider) + ' · ' + (m.name || m.model)))),
             h('button', { type: 'button', className: 'ag-btn ag-btn-ghost', onClick: loadModels, disabled: modelsLoading }, h(Icon.refresh, 14), modelsLoading ? '读取中' : '换一批'),
             modelsErr ? h('span', { className: 'ag-inline-error' }, '读取模型失败：' + modelsErr) : null,
@@ -576,7 +576,7 @@ window.__ModuleLoader__.load({
       const toggleMaster = async () => {
         if (!status || toggling) return
         setToggling(true); setDocErr('')
-        try { const s = await api('setEnabled', { enabled: !status.enabled }); setStatus(s); window.dispatchEvent(new CustomEvent('dsh-ai-growth-sync')); showToast(s.enabled ? '自动成长已开启：下一轮结束后约 10 秒开始整理' : '自动成长已关闭：已停止写入与规则注入') }
+        try { const s = await api('setEnabled', { enabled: !status.enabled }); setStatus(s); window.dispatchEvent(new CustomEvent('dsh-ai-growth-sync')); showToast(s.enabled ? '自动沉淀已开启：下一轮结束后约 10 秒开始整理' : '自动沉淀已关闭：已停止写入与规则注入') }
         catch (e) { setStatusErr(e.message) } finally { setToggling(false) }
       }
       const switchTab = (id) => {
@@ -654,7 +654,7 @@ window.__ModuleLoader__.load({
           return r
         } catch (e) { showToast('待办状态没有保存：' + e.message); throw e }
       }
-      if (!status) return h('div', { className: 'ag-root' }, h('style', null, CSS), h('div', { className: 'ag-boot' }, h('div', { className: 'ag-brandmark' }, h(Icon.sprout, 30)), h('h1', null, '会成长的 AI'), h('p', null, statusErr ? '没能连上本机插件服务：' + statusErr : '正在打开你的四册本地档案…'), statusErr ? h('button', { type: 'button', className: 'ag-btn ag-btn-primary', onClick: refreshStatus }, h(Icon.refresh, 15), '再试一次') : h('div', { className: 'ag-boot-dots' }, h('i'), h('i'), h('i'))))
+      if (!status) return h('div', { className: 'ag-root' }, h('style', null, CSS), h('div', { className: 'ag-boot' }, h('div', { className: 'ag-brandmark' }, h(Icon.sprout, 30)), h('h1', null, '上下文进化'), h('p', null, statusErr ? '没能连上本机插件服务：' + statusErr : '正在打开你的四册本地档案…'), statusErr ? h('button', { type: 'button', className: 'ag-btn ag-btn-primary', onClick: refreshStatus }, h(Icon.refresh, 15), '再试一次') : h('div', { className: 'ag-boot-dots' }, h('i'), h('i'), h('i'))))
       const s = status
       const settings = s.settings || {}
       const stats = s.stats || {}
@@ -671,27 +671,27 @@ window.__ModuleLoader__.load({
       else if (latest && latest.status === 'paused') jobPill = h('div', { className: 'ag-job-live paused' }, h('span', { className: 'ag-dot amber' }), '云端步骤已按隐私预检暂停 · 本机轻量记录已保留', latest.note ? h('span', { className: 'ag-job-sub' }, latest.note) : null)
       else if (latest && latest.status === 'failed') jobPill = h('div', { className: 'ag-job-live' }, h('span', { className: 'ag-dot red' }), '上次自动整理失败：' + (latest.error || '未知原因') + '。展开下方设置可重试。')
       else if (latest && latest.status === 'done') jobPill = h('div', { className: 'ag-job-live done' }, h(Icon.check, 15), '上轮已自动沉淀：' + (latest.turns || 0) + ' 轮 · ' + (latest.mode === 'refined' ? 'AI 精炼' + (latest.tokens ? ' · ' + fmtCount(latest.tokens) + ' token' : '') : '轻量模式 · 0 额外 token') + ' · ' + fmtClock(latest.finishedAt), latest.note ? h('span', { className: 'ag-job-sub' }, latest.note) : null)
-      else jobPill = h('div', { className: 'ag-job-idle' }, h('span', { className: 'ag-dot green' }), '自动成长守候中 · 每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒自动整理')
+      else jobPill = h('div', { className: 'ag-job-idle' }, h('span', { className: 'ag-dot green' }), '自动沉淀守候中 · 每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒自动整理')
       const docTabs = [{ id: 'todo', label: '待办清单' }, { id: 'rules', label: '对话规则' }, { id: 'memory', label: '对话记忆' }, { id: 'experience', label: '对话经验' }]
       const activeMeta = docTabs.find(t => t.id === tab)
       const ledger = (tab === 'memory' || tab === 'experience') && stats.totalTurns > 0 ? auto : null
       return h('div', { className: 'ag-root' },
         h('style', null, CSS),
         h('header', { className: 'ag-header' },
-          h('div', { className: 'ag-brand' }, h('div', { className: 'ag-brandmark' }, h(Icon.sprout, 27)), h('div', null, h('h1', { className: 'ag-title' }, '会成长的 AI', h('span', { className: 'ag-title-tag' }, '本地档案')), h('p', { className: 'ag-tagline' }, '每聊一次，更懂你一点。把你的习惯、经验和未完成的事，稳稳收进四册。'))),
+          h('div', { className: 'ag-brand' }, h('div', { className: 'ag-brandmark' }, h(Icon.sprout, 27)), h('div', null, h('h1', { className: 'ag-title' }, '上下文进化', h('span', { className: 'ag-title-tag' }, '本地档案')), h('p', { className: 'ag-tagline' }, '每聊一次，更懂你一点。把你的习惯、经验和未完成的事，稳稳收进四册。'))),
           h('div', { className: 'ag-header-right' }, h('span', { className: 'ag-local-pill', title: s.enabled && settings.autoRefine ? '四册保存在本机；单轮精炼、阶段整合和抽检会把节选发送给你选择的大模型' : '关闭云精炼时，四册与备份只保存在本机' }, h(Icon.lock, 13), s.enabled && settings.autoRefine ? '档案存本机 · 云整理按需发送节选' : '只存在这台电脑'), h('button', { type: 'button', className: 'ag-iconbtn', title: '刷新状态与档案', 'aria-label': '刷新状态与档案', onClick: async () => { await refreshStatus(); if (tab !== 'sync') loadDoc(tab, true) } }, h(Icon.refresh, 16)))),
-        h('section', { className: 'ag-hero ' + (s.enabled ? 'is-on' : 'is-off'), 'aria-label': '自动成长总开关' },
+        h('section', { className: 'ag-hero ' + (s.enabled ? 'is-on' : 'is-off'), 'aria-label': '上下文进化总开关' },
           h('div', { className: 'ag-hero-icon' }, h(Icon.power, 27)),
           h('div', { className: 'ag-hero-copy' },
-            h('div', { className: 'ag-hero-eyebrow' }, s.enabled ? 'AUTO GROWTH · 正在成长' : 'AUTO GROWTH · 休息一下'),
-            h('h2', null, '自动成长', h('span', { className: 'ag-hero-state' }, s.enabled ? '已开启' : '已关闭')),
+            h('div', { className: 'ag-hero-eyebrow' }, s.enabled ? 'CONTEXT EVOLUTION · 正在沉淀' : 'CONTEXT EVOLUTION · 已待命'),
+            h('h2', null, '自动沉淀', h('span', { className: 'ag-hero-state' }, s.enabled ? '已开启' : '已关闭')),
             h('p', null, s.enabled ? (settings.autoRefine ? '每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒，AI 先精炼这一轮；每 ' + (settings.synthesisEvery || 4) + ' 轮再做一次阶段整合，把经验沉淀进四册。不用时随时一键关闭。' : '每轮结束后约 ' + (settings.delaySeconds || 10) + ' 秒自动留档；当前只走轻量记录，开启下方 AI 精炼后才会主动理解与阶段归纳。') : '现在不写入任何记忆，不往 AI 的提示词里加规则，也不调用模型。想让它继续懂你时，打开就好。')),
-          h('button', { type: 'button', role: 'switch', 'aria-checked': s.enabled ? 'true' : 'false', 'aria-label': '自动成长总开关', className: 'ag-master ' + (s.enabled ? 'is-on' : ''), disabled: toggling, onClick: toggleMaster }, h('span', { className: 'ag-master-label' }, toggling ? '切换中…' : s.enabled ? '已开启' : '已关闭'), h('span', { className: 'ag-master-track' }, h('span', { className: 'ag-master-knob' }, h(Icon.power, 18)))),
-          h('div', { className: 'ag-hero-foot' }, h('span', { className: 'ag-cost-pill' }, h('b', null, s.enabled && settings.autoRefine ? '成长引擎 · AI 精炼 + 定期阶段整合' : '轻量记录 · 0 额外整理 token')), h('span', { className: 'ag-cost-item' }, '规则注入：' + (s.enabled && settings.autoInject ? '开 · 约 ' + fmtCount((s.rulesDigest || '').length) + ' 字符' : '关')), h('span', { className: 'ag-cost-item' }, '最近关注：' + (s.enabled && settings.autoInject && s.focusDigest ? '约 ' + fmtCount(s.focusDigest.length) + ' 字符' : '暂无')), h('span', { className: 'ag-cost-item' }, 'AI 精炼：' + (s.enabled && settings.autoRefine ? '开 · 已用 ' + fmtCount(Number((s.usage || {}).refineTokens || 0) + Number((s.usage || {}).synthesisTokens || 0)) + ' token' : '关')))
+          h('button', { type: 'button', role: 'switch', 'aria-checked': s.enabled ? 'true' : 'false', 'aria-label': '上下文进化总开关', className: 'ag-master ' + (s.enabled ? 'is-on' : ''), disabled: toggling, onClick: toggleMaster }, h('span', { className: 'ag-master-label' }, toggling ? '切换中…' : s.enabled ? '已开启' : '已关闭'), h('span', { className: 'ag-master-track' }, h('span', { className: 'ag-master-knob' }, h(Icon.power, 18)))),
+          h('div', { className: 'ag-hero-foot' }, h('span', { className: 'ag-cost-pill' }, h('b', null, s.enabled && settings.autoRefine ? '进化引擎 · AI 精炼 + 定期阶段整合' : '轻量记录 · 0 额外整理 token')), h('span', { className: 'ag-cost-item' }, '规则注入：' + (s.enabled && settings.autoInject ? '开 · 约 ' + fmtCount((s.rulesDigest || '').length) + ' 字符' : '关')), h('span', { className: 'ag-cost-item' }, '最近关注：' + (s.enabled && settings.autoInject && s.focusDigest ? '约 ' + fmtCount(s.focusDigest.length) + ' 字符' : '暂无')), h('span', { className: 'ag-cost-item' }, 'AI 精炼：' + (s.enabled && settings.autoRefine ? '开 · 已用 ' + fmtCount(Number((s.usage || {}).refineTokens || 0) + Number((s.usage || {}).synthesisTokens || 0)) + ' token' : '关')))
         ),
         h('div', { className: 'ag-job ' + (s.enabled ? 'live' : 'idle') }, jobPill),
         statusErr ? h('div', { className: 'ag-alert ag-top-alert', role: 'alert' }, h(Icon.info, 16), h('span', null, '状态同步暂时断开：' + statusErr + '（本地记录仍保留）'), h('button', { type: 'button', className: 'ag-alert-btn', onClick: refreshStatus }, '重试')) : null,
-        h('section', { className: 'ag-stats', 'aria-label': '成长概览' },
+        h('section', { className: 'ag-stats', 'aria-label': '上下文进化概览' },
           h('div', { className: 'ag-stat feature' }, h('span', { className: 'ag-stat-label' }, '已经记住的对话轮次'), h('div', { className: 'ag-stat-value' }, fmtCount(totalKnown), h('small', null, '轮')), h('span', { className: 'ag-stat-sub' }, base.turns ? '历史档案 ' + fmtCount(base.turns) + ' 轮 + 插件自动 ' + fmtCount(stats.totalTurns || 0) + ' 轮' : '插件自动累计 ' + fmtCount(stats.totalTurns || 0) + ' 轮')),
           h('div', { className: 'ag-stat' }, h('span', { className: 'ag-stat-label' }, '自动沉淀会话'), h('div', { className: 'ag-stat-value' }, fmtCount(stats.totalSessions || 0), h('small', null, '个')), h('span', { className: 'ag-stat-sub' }, stats.totalTurns ? '平均 ' + (stats.totalTurns / Math.max(1, stats.totalSessions)).toFixed(1) + ' 轮 / 会话' : '等你开启第一轮')),
           h('div', { className: 'ag-stat' }, h('span', { className: 'ag-stat-label' }, '新发现的待办候选'), h('div', { className: 'ag-stat-value' }, fmtCount(todoCandidates), h('small', null, '条')), h('span', { className: 'ag-stat-sub' }, '自动提取 · 需你确认')),
@@ -701,9 +701,9 @@ window.__ModuleLoader__.load({
             h('span', { className: 'ag-tab-no' }, t.no),
             h('span', { className: 'ag-tab-text' }, h('strong', null, t.label), h('small', null, t.hint)),
             t.id === 'memory' || t.id === 'experience' ? (stats.totalTurns ? h('span', { className: 'ag-tab-badge' }, fmtCount(stats.totalTurns)) : null) : t.id === 'sync' && s.sync.batches ? h('span', { className: 'ag-tab-badge' }, s.sync.batches) : null))),
-      tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, detecting, onDetect: detectTodos, detectBlocked: !s.enabled ? '请先勾选「懂你」总开关（面板顶部或输入条），再检测待办完成情况' : (!settings.provider || !settings.model) ? '请先在成长引擎设置里选择一个总结模型，再检测待办完成情况' : (tab === 'todo' && !loadingDoc && doc.content && !parseTodoMarkdown(doc.content).pending.length) ? '当前没有未完成的待办，无需检测' : '', checkReport: s.todoCheck || null, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger, taskItems: s.taskItems || [], feedbackStats: s.feedbackStats || {}, onFeedback: sendFeedback, onTaskStatus: setTaskStatus, onToast: showToast, onTodoResult: v => { setDoc(d => Object.assign({}, d, { meta: v.meta || d.meta, content: v.content ?? d.content })); setDirty(false); setDocErr(''); refreshStatus() } }),
+      tab === 'sync' ? h(SyncPanel, { status: s, toast, setToast: showToast, onRefresh: refreshStatus }) : h(MdPanel, { id: tab, meta: doc.meta || s.docs[tab], content: doc.content, dirty, loading: loadingDoc, editing, error: docErr, saving, detecting, onDetect: detectTodos, detectBlocked: !s.enabled ? '请先勾选「懂你」总开关（面板顶部或输入条），再检测待办完成情况' : (!settings.provider || !settings.model) ? '请先在「上下文进化」的引擎设置里选择一个总结模型，再检测待办完成情况' : (tab === 'todo' && !loadingDoc && doc.content && !parseTodoMarkdown(doc.content).pending.length) ? '当前没有未完成的待办，无需检测' : '', checkReport: s.todoCheck || null, onEdit: () => { setEditing(true); setDocErr('') }, onCancel: () => { if (dirty && !window.confirm('放弃尚未保存的修改？')) return; setEditing(false); setDirty(false); loadDoc(tab, true) }, onChange: v => { setDoc(d => Object.assign({}, d, { content: v })); setDirty(true); setDocErr('') }, onSave: saveDoc, onReload: reload, onDownload: download, autoLedger: ledger, onCopyLedger: copyLedger, taskItems: s.taskItems || [], feedbackStats: s.feedbackStats || {}, onFeedback: sendFeedback, onTaskStatus: setTaskStatus, onToast: showToast, onTodoResult: v => { setDoc(d => Object.assign({}, d, { meta: v.meta || d.meta, content: v.content ?? d.content })); setDirty(false); setDocErr(''); refreshStatus() } }),
         h(SettingsPanel, { status: s, onRefresh: refreshStatus }),
-        h('footer', { className: 'ag-footer' }, h('span', null, '会成长的 AI · v0.6.1 · 四册与备份都在本机 · 可勾选待办、输入条双开关、按本人原话核对检测'), h('span', null, '记忆是参考，不是命令；AI 归纳的偏好先当候选，正式规则由你确认。')),
+        h('footer', { className: 'ag-footer' }, h('span', null, '上下文进化 · v0.6.2 · 四册与备份都在本机 · 可勾选待办、输入条双开关、按本人原话核对检测'), h('span', null, '记忆是参考，不是命令；AI 归纳的偏好先当候选，正式规则由你确认。')),
         h(Toast, { text: toast })
       )
     }
@@ -1004,7 +1004,7 @@ window.__ModuleLoader__.load({
       }, [])
       const load = useCallback(async (quiet) => {
         try { const v = await api('status'); if (alive.current) { setStatus(v); if (!quiet) setNote({ text: '', error: false }) } }
-        catch (e) { if (alive.current && !status) say('读不到第二大脑状态，点一下重试', true) }
+        catch (e) { if (alive.current && !status) say('读不到上下文进化状态，点一下重试', true) }
       }, [say])
       useEffect(() => {
         alive.current = true
@@ -1013,7 +1013,7 @@ window.__ModuleLoader__.load({
         window.addEventListener('dsh-ai-growth-sync', sync)
         return () => { alive.current = false; window.removeEventListener('dsh-ai-growth-sync', sync); if (timer.current) clearTimeout(timer.current) }
       }, [load])
-      if (!status) return h('div', { className: 'ag-mini', role: 'group', 'aria-label': '第二大脑快捷开关' }, h('style', null, CSS), h('button', { type: 'button', className: 'ag-mini-btn', onClick: () => load(false), title: '读取第二大脑状态' }, note.text ? '成长离线 · 重试' : '第二大脑…'))
+      if (!status) return h('div', { className: 'ag-mini', role: 'group', 'aria-label': '上下文进化快捷开关' }, h('style', null, CSS), h('button', { type: 'button', className: 'ag-mini-btn', onClick: () => load(false), title: '读取上下文进化状态' }, note.text ? '离线 · 重试' : '上下文进化…'))
       const masterOn = Boolean(status.enabled)
       const refineOn = Boolean(status.settings && status.settings.autoRefine)
       const toggle = async (kind) => {
@@ -1031,7 +1031,7 @@ window.__ModuleLoader__.load({
             if (next && (!status.settings.provider || !status.settings.model)) {
               const catalog = await api('models')
               const first = (catalog.models || [])[0]
-              if (!first) throw new Error('还没有可用的已登录模型，请先到第二大脑设置里选择')
+              if (!first) throw new Error('还没有可用的已登录模型，请先到上下文进化设置里选择')
               patch.provider = first.provider; patch.model = first.model
             }
             await api('updateSettings', { settings: patch })
@@ -1046,7 +1046,7 @@ window.__ModuleLoader__.load({
       const noteNode = note.text ? h('span', { className: 'ag-mini-note ' + (note.error ? 'is-error' : ''), role: note.error ? 'alert' : 'status' }, note.text) : null
       const checkbox = (on, kind) => h('span', { className: 'ag-mini-box ' + (on ? 'is-checked ' : '') + (busy === kind ? 'is-busy' : ''), 'aria-hidden': 'true' }, on && busy !== kind ? h('svg', { viewBox: '0 0 16 16', focusable: 'false' }, h('path', { d: 'M3.3 8.3l3.1 3.2 6.3-6.8' })) : null)
       const refineActive = refineOn && masterOn
-      return h('div', { className: 'ag-mini', role: 'group', 'aria-label': '第二大脑快捷开关', 'aria-busy': busy ? 'true' : 'false' },
+      return h('div', { className: 'ag-mini', role: 'group', 'aria-label': '上下文进化快捷开关', 'aria-busy': busy ? 'true' : 'false' },
         h('style', null, CSS),
         noteNode,
         h('button', { type: 'button', className: 'ag-mini-btn ' + (masterOn ? 'is-on' : ''), 'data-kind': 'master', 'aria-pressed': masterOn ? 'true' : 'false', 'aria-label': (masterOn ? '懂你已勾选，点击取消' : '懂你未勾选，点击开启'), disabled: Boolean(busy), onClick: () => toggle('master'), title: masterOn ? '懂你已勾选：自动记录并在每轮后约 10 秒整理；点一下取消' : '懂你未勾选：点一下开启自动记录、规则注入与约 10 秒后的自动整理' }, checkbox(masterOn, 'master'), h('span', null, '懂你')),
@@ -1056,7 +1056,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, { zh: { sidebarLabel: '会成长的 AI' }, en: { sidebarLabel: 'AI Growth' } }), 'dsh-ai-growth: dictionaries')
+        ctx.effect(() => ctx.locale.register(NS, { zh: { sidebarLabel: '上下文进化' }, en: { sidebarLabel: 'Context Evolution' } }), 'dsh-ai-growth: dictionaries')
         const boundT = ctx.locale.bind(NS)
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, GrowthPanel))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 34, label: () => boundT('sidebarLabel'), locale: NS }, PanelIcon))
